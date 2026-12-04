@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 
 /**
  * Indicateur d'étage à palettes (Solari). Le tambour ne tourne QUE vers l'avant :
- * 01→02 = 1 palette, 03→PH = 1 palette, PH→01 = 3 palettes (la descente « coûte » et s'entend).
+ * 01→02 = 1 palette, 03→MD = 1 palette, MD→01 = 3 palettes (la descente « coûte » et s'entend).
  * DOM (pas WebGL) : lisible par les lecteurs d'écran, net à toutes les tailles.
  */
-export type Floor = '01' | '02' | '03' | 'PH'
-const DRUM: readonly string[] = ['01', '02', '03', 'PH', '', '']
+export type Floor = '01' | '02' | '03' | 'MD'
+const DRUM: readonly string[] = ['01', '02', '03', 'MD', '', '']
 const FLAP_MS = 90
-const LABEL: Record<Floor, string> = { '01': 'Floor 01', '02': 'Floor 02', '03': 'Floor 03', PH: 'Penthouse' }
+const LABEL: Record<Floor, string> = { '01': 'Floor 01 · Analyst', '02': 'Floor 02 · Associate', '03': 'Floor 03 · Vice President', MD: 'Rooftop · Managing Director' }
 
 type Props = { floor: Floor; onFlap?: () => void }
 

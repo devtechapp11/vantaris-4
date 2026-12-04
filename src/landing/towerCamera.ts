@@ -5,10 +5,10 @@ import * as THREE from 'three'
  * Actes 1–3 : CatmullRomCurve3 KF1 → KF1b → KF2 → KF3 → KF3b → KF4 (getPoint, paramétrage uniforme par segment).
  * KF3b fait passer la caméra au-dessus du garde-corps, par le portail sud de la couronne : sans lui, la courbe
  * traverserait la façade à y ≈ 566, sous la terrasse (mesuré).
- * Actes 4–7 : rail vertical verrouillé latéralement (x = −2, z = 46) jusqu'à KF5.
+ * Actes 4–6 : rail vertical verrouillé latéralement (x = −1, z = 35), à ~13 m du Vale de chaque étage.
  * Pas de lissage ici : le scrub de ScrollTrigger lisse déjà `t`. Seul ajout : micro-instabilité sur le rooftop.
- * Trois jeux de focales selon l'aspect de l'écran (wide ≥ 1,5 ; narrow 0,65–1,5 : tablette, 4:3 ; phone < 0,65) et un KF4
- * reculé sur écran étroit : mesuré, sinon les Vale extérieurs et la cabine sortent du cadre.
+ * Trois jeux de focales selon l'aspect de l'écran (wide ≥ 1,5 ; narrow 0,65–1,5 : tablette, 4:3 ; phone < 0,65).
+ * Actes 6 → 7 : coupe franche du rail extérieur vers l'intérieur du penthouse (PENT_CUT_AT).
  */
 export const focalToFov = (mm: number) => THREE.MathUtils.radToDeg(2 * Math.atan(12 / mm))
 
@@ -20,26 +20,32 @@ export const KF = {
   KF1b: { pos: [25, 290, 1100], target: [0, 360, 0] },      // Acte 1b — révélation, 50 mm
   KF2: { pos: [60, 420, 650], target: [0, 450, 0] },        // Acte 2 — tour verrouillée après le crash zoom, 85 mm
   KF3: { pos: [40, 520, 260], target: [0, 540, 25] },       // transition couronne, 85 mm
-  KF3b: { pos: [6, 579, 34], target: [0, 572, 0] },         // passage par le portail sud de la couronne
-  KF4: { pos: [0, 571.7, -16], target: [0, 571.2, 400] },   // Acte 3 — rooftop, 3 Vale de dos, 100 mm (z −16 : à −8 les Vale extérieurs sortaient du cadre)
-  KF4_NARROW: { pos: [0, 572.2, -20], target: [0, 571.4, 400] },
-  KF4_PHONE: { pos: [0, 572.4, -22], target: [0, 571.4, 400] },
-  KF5: { pos: [6.3, 571.5, 24.5], target: [6, 571.3, 19] }, // Acte 7 — Vale MD de face, 85 mm
+  KF3b: { pos: [5, 576, 34], target: [0, 572, 0] },         // passage par le portail sud, sous le penthouse (y 580)
+  // Rooftop: behind the three Vales at the railing, looking just down over the edge, so the far bank's skyline
+  // (z 1.8–3.3 km) sits behind them: the deck edge hides everything below −13°, the skyline spans −8.5° to −13°.
+  KF4: { pos: [0, 572.6, 12], target: [0, 571.2, 80] },
+  // Penthouse (y 580): the MD at the south glass, facing the camera; the skyline behind him, through the glass.
+  KF5: { pos: [3.4, 581.55, 15.2], target: [3, 581.2, 20.6] },
+  KF5_IN: { pos: [3.6, 581.7, 11.5], target: [3, 581.2, 20.6] },
+  PH_OUT: { pos: [-2, 583.4, 46], target: [3, 582, 22] },
 } as const satisfies Record<string, Pose>
+
+/** The rooftop trio (backs to the camera) and the penthouse mark of the MD. */
+export const ROOF_VALES = { x: 1.8, z: 20.8 } as const
+export const PENTHOUSE = { y: 580, height: 6, glassZ: 22.6, md: [3, 580, 20.6] as const }
 
 /** Focales (mm, équivalent plein format) par format d'écran. */
 export const LENSES = {
-  // kf5 opened from 85 / 50 / 40 mm: Vale is a chrome pebble about 1.7 m wide (not a 0.7 m-shouldered figure),
-  // so the measured 85 mm framed only his visor; at 50 / 35 / 28 mm the MD stands whole, clear of the plans.
-  wide: { kf1: 35, kf1b: 50, crash: 85, kf4: 100, floor: 50, kf5: 50 },
-  narrow: { kf1: 21, kf1b: 30, crash: 51, kf4: 35, floor: 24, kf5: 35 },
-  phone: { kf1: 18, kf1b: 24, crash: 40, kf4: 24, floor: 18, kf5: 28 },
+  // kf4 / kf5 are wide because Vale is framed whole, at a few metres, with the city behind him.
+  wide: { kf1: 35, kf1b: 50, crash: 85, kf4: 50, floor: 50, kf5: 35 },
+  narrow: { kf1: 21, kf1b: 30, crash: 51, kf4: 32, floor: 24, kf5: 28 },
+  phone: { kf1: 18, kf1b: 24, crash: 40, kf4: 22, floor: 18, kf5: 22 },
 } as const
 type Lens = keyof (typeof LENSES)['wide']
 
 /** Plateaux des étages (y du sol). */
 export const FLOOR_Y = { '01': 150, '02': 300, '03': 450, PH: 570 } as const
-const railPose = (floorY: number): Pose => ({ pos: [-2, floorY + 1.7, 46], target: [8, floorY + 1.4, 22] })
+const railPose = (floorY: number): Pose => ({ pos: [-1, floorY + 1.7, 35], target: [5, floorY + 1.3, 22] })
 
 // Temps (0–1) → paramètre u de la courbe des actes 1–3, avec des paliers aux labels.
 const CURVE_MAP: readonly (readonly [number, number])[] = [
@@ -51,6 +57,8 @@ const CURVE_MAP: readonly (readonly [number, number])[] = [
   [0.24, 1.0], [0.3, 1.0],  // KF4 tenu (rooftop)
 ]
 export const ROOF_CUT_AT = 0.33 // coupe franche (fondu 150 ms vers --void) : on sort de la couronne vers le rail
+/** Second hard cut: from the rail outside, into the penthouse (the camera never crosses the glass on screen). */
+export const PENT_CUT_AT = 0.811
 
 // Rail : (t, pose, focale). Entre deux entrées, interpolation smoothstep.
 const RAIL: readonly (readonly [number, Pose, Lens])[] = [
@@ -58,19 +66,20 @@ const RAIL: readonly (readonly [number, Pose, Lens])[] = [
   [0.36, railPose(FLOOR_Y['01']), 'floor'], [0.46, railPose(FLOOR_Y['01']), 'floor'],
   [0.52, railPose(FLOOR_Y['02']), 'floor'], [0.62, railPose(FLOOR_Y['02']), 'floor'],
   [0.68, railPose(FLOOR_Y['03']), 'floor'], [0.78, railPose(FLOOR_Y['03']), 'floor'],
-  [0.81, railPose(FLOOR_Y.PH), 'crash'],
+  [PENT_CUT_AT - 0.001, KF.PH_OUT, 'crash'],
+  [PENT_CUT_AT + 0.001, KF.KF5_IN, 'kf5'],
   [0.84, KF.KF5, 'kf5'], [1.0, KF.KF5, 'kf5'],
 ]
 
 const v = (a: V3) => new THREE.Vector3(a[0], a[1], a[2])
 const curves = (last: Pose) => {
-  const kfs = [KF.KF1, KF.KF1b, KF.KF2, KF.KF3, KF.KF3b, last]
+  const kfs: Pose[] = [KF.KF1, KF.KF1b, KF.KF2, KF.KF3, KF.KF3b, last]
   return {
     pos: new THREE.CatmullRomCurve3(kfs.map((k) => v(k.pos)), false, 'centripetal'),
     target: new THREE.CatmullRomCurve3(kfs.map((k) => v(k.target)), false, 'centripetal'),
   }
 }
-const CURVES = { wide: curves(KF.KF4), narrow: curves(KF.KF4_NARROW), phone: curves(KF.KF4_PHONE) }
+const CURVE = curves(KF.KF4)
 
 function piecewise(t: number, table: readonly (readonly [number, number])[]): number {
   if (t <= table[0]![0]) return table[0]![1]
@@ -93,8 +102,8 @@ export function sampleCamera(t: number, crash: number, aspect: number, out: Came
   const fovOf = (lens: Lens) => focalToFov(L[lens])
   if (t < ROOF_CUT_AT) {
     const u = piecewise(t, CURVE_MAP)
-    CURVES[o].pos.getPoint(u, out.pos)
-    CURVES[o].target.getPoint(u, out.target)
+    CURVE.pos.getPoint(u, out.pos)
+    CURVE.target.getPoint(u, out.target)
     let fov: number
     if (u <= 0.2) fov = THREE.MathUtils.lerp(fovOf('kf1'), fovOf('kf1b'), u / 0.2)
     else if (u <= 0.4) fov = THREE.MathUtils.lerp(fovOf('kf1b'), fovOf('crash'), crash) // le seul crash zoom

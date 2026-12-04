@@ -397,6 +397,33 @@ Reproduced in production with a real wheel scroll in Playwright. `scrollY` kept 
 - Verified with a wheel scroll from 0 to 100 % at 1440 and 375, and touch swipes over a floor sheet: t reaches 1 through all 8 acts, the canvas keeps rendering, and there are no console errors.
 - Removed `src/content/landing.js`: nothing imported it. The only mention left is a console hint in `scripts/mascot.mjs`.
 
+## Visual overhaul: realism and smoothness (4 Dec 2026)
+
+- **Jargon removed.** The drum reads `01 / 02 / 03 / MD` (no more `PH`). The captions name places: `40.7128° N · VANTARIS TOWER · SUNSET`, `ELEVATION 180M`, `APPROACHING TOWER · 600M`, `ROOFTOP DECK · ELEVATION 570M` (the deck is at 570 m and the bubble reads 572–573 M, so 600M would contradict it), the floors, then `SUMMIT PENTHOUSE · MANAGING DIRECTOR`. Nothing covers the opening shot. The manifesto shows from 6 % to the crash zoom at 10 %.
+- **Vale as a figure** (`ValeFigure.tsx`, landing-only; the app's `ValeModel` is untouched).
+  - Chrome head (metalness 1, roughness 0.06, clearcoat), matte visor and two emissive eyes. Neck, V-torso, arms posed point to point (shoulder → elbow → wrist, so nothing crosses the torso), and hands.
+  - Outfits, one per desk: fleece vest with a lanyard badge and a coffee cup; Oxford shirt with rolled sleeves and a watch; navy blazer with an open collar; three-piece suit with tie and pocket square.
+  - The MD has his hands joined behind his back on the rooftop and faces the camera in the penthouse.
+  - Each figure is merged by material: about 8 draw calls.
+- **Scene.**
+  - The south mullions (the black bars over floors 01–03) are now fine hairlines every 3 m.
+  - The cabin is panoramic: extra-clear glass, brushed posts, a light ceiling and a control panel. Its glass uses no transmission pass.
+  - Trading floors: dark glass desks, screens of fine curves, cove light.
+  - Dark tiled deck on the rooftop.
+  - A new penthouse at y 580: polished stone, ceiling light lines, floor-to-ceiling glass. The camera reaches it by a hard cut at t 0.811.
+  - A far-bank city across the river (1,720 buildings), so the rooftop and the penthouse look out on a lit skyline.
+  - The buildings reflect the sky (Fresnel) and catch the setting sun. Their windows have depth, and any window under 2 px fades to the facade's average light, which removes moiré.
+- **Performance.**
+  - Snap removed; Lenis with `scrub: 0.8`.
+  - DPR is at most 1.5 (1.25 on phones).
+  - The CubeCamera city render and MeshReflectorMaterial are gone. The tower now reflects a 128 px cube of the sky alone, re-rendered only when the sky moves on a step. The river is an analytic shader: ripples, sky, the tower by ray–cylinder test, city shimmer and sun glint.
+  - Post-processing is one Bloom (mipmapBlur, threshold 1.1) with the tone mapping merged into the same pass. Noise and Vignette are gone (the vignette is now CSS).
+  - Shaders are compiled during loading. Lights never hide behind `<Near>`, so the light count stays constant and nothing recompiles mid-scroll.
+  - A custom fps guard steps down: bloom off, then DPR 1. Only after 5 s under 20 fps does it switch to the posters.
+- Measured on the QA build. Draw calls: 49–98 desktop, 63–92 mobile (budgets 250 / 120). Triangles: ≤ 125 k. Initial JS for `/`: 600.7 KB, unchanged.
+- Continuous wheel scroll from 0 to 100 % on the production build at 1440 and 375: all 8 acts in order and no console errors. The captures were inspected.
+- Stills regenerated: `public/tower/act-1..7.webp`, the poster and the OG image.
+
 ## Décisions prises par défaut
 
 - The first deal on Floor 01 keeps the existing landing → `/start` handoff (graded on the page, closed on the server by `/start` for the real XP, `PENDING_KEY`). Signing in as a guest on the landing itself would make the router (`Gate`) leave `/` for `/start` mid-scroll, and changing the router's app logic is out of scope.
@@ -406,4 +433,5 @@ Reproduced in production with a real wheel scroll in Playwright. `scrollY` kept 
 
 ## Défauts connus
 
-(none yet)
+- Software rendering (SwiftShader, used in CI captures) runs at 1–8 fps; real-GPU smoothness needs a check on a physical device.
+- The plans sheet in the penthouse scrolls on its own at 900 px of height; a wheel at the end of the page scrolls it, by design (`allowNestedScroll`).

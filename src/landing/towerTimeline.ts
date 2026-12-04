@@ -14,11 +14,11 @@ export const ACTS = [
   { id: 'skyline', at: 0.0, act: 1, floor: null },
   { id: 'reveal', at: 0.06, act: 1, floor: null },
   { id: 'dive', at: 0.12, act: 2, floor: null },
-  { id: 'rooftop', at: 0.24, act: 3, floor: 'PH' },
+  { id: 'rooftop', at: 0.24, act: 3, floor: 'MD' },
   { id: 'analyst', at: 0.36, act: 4, floor: '01' },
   { id: 'associate', at: 0.52, act: 5, floor: '02' },
   { id: 'vp', at: 0.68, act: 6, floor: '03' },
-  { id: 'penthouse', at: 0.84, act: 7, floor: 'PH' },
+  { id: 'penthouse', at: 0.815, act: 7, floor: 'MD' }, // just after the cut into the penthouse (PENT_CUT_AT)
 ] as const satisfies readonly { id: string; at: number; act: number; floor: Floor | null }[]
 
 export type ActId = (typeof ACTS)[number]['id']
@@ -48,27 +48,14 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
   tl.fromTo(towerState, { litWindows: 0.2 }, { litWindows: 0.6, duration: 0.1 }, CRASH_AT)
   tl.to(towerState, { litWindows: 0.8, duration: 0.06 }, 0.3)
 
-  const labelTimes = ACTS.map((a) => a.at)
   let crashed = false
   const st = ScrollTrigger.create({
     trigger: root,
     start: 'top top',
     end: 'bottom bottom',
     animation: tl,
-    scrub: reduced ? true : 1,
-    snap: reduced
-      ? undefined
-      : {
-          // Only near a label: between two acts the reader stays where they stopped. The delay outlasts
-          // a trackpad's inertia, so a flick is never pulled back to the act it just left.
-          snapTo: (v: number) => {
-            const near = gsap.utils.snap(labelTimes, v)
-            return Math.abs(near - v) < 0.025 ? near : v
-          },
-          duration: { min: 0.2, max: 0.6 },
-          ease: 'power2.inOut',
-          delay: 0.35,
-        },
+    // No snap: the scroll stays continuous (the acts already hold on plateaus of the camera curve).
+    scrub: reduced ? true : 0.8,
     onUpdate: () => {
       const past = towerState.t >= CRASH_AT
       if (past !== crashed) {

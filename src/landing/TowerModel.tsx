@@ -2,7 +2,7 @@ import { use, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { readTokenColor } from './cityMaterials'
-import { FLOOR_Y } from './towerCamera'
+import { FLOOR_Y, PENTHOUSE } from './towerCamera'
 import { towerLive } from './towerLive'
 
 /**
@@ -24,38 +24,105 @@ const CABIN = { x: 12, z: 27, w: 3, h: 3.2, d: 3 }
 
 type Mats = ReturnType<typeof useTowerMaterials>
 
+/** Dark stone tiles: lighter seams on a 1 m grid (multiplies the deck colour). */
+function tiles(repeat: number) {
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 128
+  const g = cv.getContext('2d')!
+  // a luminance multiplier, not a colour: 0.78 inside the tile, 1 on the seams
+  const img = g.createImageData(128, 128)
+  for (let i = 0; i < 128 * 128; i++) {
+    const v = i % 128 < 3 || i < 128 * 3 ? 255 : 200
+    img.data.set([v, v, v, 255], i * 4)
+  }
+  g.putImageData(img, 0, 0)
+  const t = new THREE.CanvasTexture(cv)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.repeat.set(repeat, repeat)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 8
+  return t
+}
+
+/** A trading screen: fine curves and a faint grid in --window-2 on black (illustrative, no figures). */
+function chartTexture(line: THREE.Color) {
+  const W = 512
+  const H = 256
+  const cv = document.createElement('canvas')
+  cv.width = W
+  cv.height = H
+  const g = cv.getContext('2d')!
+  g.fillStyle = 'black'
+  g.fillRect(0, 0, W, H)
+  const css = `#${line.clone().convertLinearToSRGB().getHexString()}`
+  g.strokeStyle = css
+  g.globalAlpha = 0.18
+  g.lineWidth = 1
+  for (let x = 0; x <= W; x += 64) g.strokeRect(x, 0, 0.5, H)
+  for (let y = 0; y <= H; y += 48) g.strokeRect(0, y, W, 0.5)
+  let seed = 7
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  ;[[0.9, 2], [0.55, 1.5], [0.35, 1]].forEach(([alpha, width], k) => {
+    g.globalAlpha = alpha!
+    g.lineWidth = width!
+    g.beginPath()
+    let y = H * (0.35 + 0.2 * k)
+    for (let x = 0; x <= W; x += 8) {
+      y = Math.min(H - 12, Math.max(12, y + (rnd() - 0.48) * 14 - k))
+      if (x === 0) g.moveTo(x, y)
+      else g.lineTo(x, y)
+    }
+    g.stroke()
+  })
+  const t = new THREE.CanvasTexture(cv)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 4
+  return t
+}
+
 function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
   const mats = useMemo(() => {
     const c = (n: string) => readTokenColor(n)
     return {
       glass: new THREE.MeshPhysicalMaterial({ color: c('--glass-tower'), metalness: 0.2, roughness: 0.05, envMapIntensity: 1.3 }),
-      roomPanel: new THREE.MeshPhysicalMaterial({ color: c('--window-2'), metalness: 0.1, roughness: 0.05, transparent: true, opacity: 0.35, depthWrite: false }),
+      // extra-clear: the floors are seen through it
+      roomPanel: new THREE.MeshPhysicalMaterial({ color: c('--window-2'), metalness: 0.1, roughness: 0.03, transparent: true, opacity: 0.08, depthWrite: false, envMapIntensity: 0.6 }),
       hidden: new THREE.MeshBasicMaterial({ visible: false }),
       steel: new THREE.MeshStandardMaterial({ color: c('--chrome-600'), metalness: 0.9, roughness: 0.35 }),
       platinum: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.18 }),
       chrome: new THREE.MeshStandardMaterial({ color: c('--chrome-100'), metalness: 1, roughness: 0.06 }),
       lobby: new THREE.MeshStandardMaterial({ color: c('--graphite'), emissive: c('--window-1'), emissiveIntensity: 1.25 }),
-      deck: new THREE.MeshStandardMaterial({ color: c('--graphite'), roughness: 0.4, metalness: 0.1, envMapIntensity: 0.12 }),
+      deck: new THREE.MeshStandardMaterial({ color: c('--steel-800'), roughness: 0.22, metalness: 0.35, envMapIntensity: 0.5, map: tiles(23) }),
+      stone: new THREE.MeshStandardMaterial({ color: c('--void-2'), roughness: 0.1, metalness: 0.3, envMapIntensity: 0.9 }),
+      darkGlass: new THREE.MeshPhysicalMaterial({ color: c('--void-2'), roughness: 0.12, metalness: 0.3, clearcoat: 1, envMapIntensity: 0.8 }),
+      cove: new THREE.MeshBasicMaterial({ color: c('--window-1').multiplyScalar(1.05), toneMapped: false }),
+      chartScreen: new THREE.MeshBasicMaterial({ map: chartTexture(c('--window-2')), toneMapped: false, color: new THREE.Color(1.5, 1.5, 1.5) }),
+      sofa: new THREE.MeshStandardMaterial({ color: c('--steel-700'), roughness: 0.9 }),
       railGlass: new THREE.MeshStandardMaterial({ color: c('--window-2'), transparent: true, opacity: 0.25, depthWrite: false, roughness: 0.05, envMapIntensity: 0.2 }),
-      room: new THREE.MeshStandardMaterial({ color: c('--graphite'), roughness: 0.85, envMapIntensity: 0.3 }),
-      desk: new THREE.MeshStandardMaterial({ color: c('--steel-800'), roughness: 0.6 }),
+      // the interiors' indirect light: walls and ceiling glow faintly, as if washed by hidden coves
+      room: new THREE.MeshStandardMaterial({ color: c('--steel-700'), roughness: 0.7, envMapIntensity: 0.3, emissive: c('--window-2'), emissiveIntensity: 0.025 }),
+      ceilingWash: new THREE.MeshStandardMaterial({ color: c('--steel-700'), roughness: 0.8, emissive: c('--window-1'), emissiveIntensity: 0.06 }),
+      softPanel: new THREE.MeshBasicMaterial({ color: c('--window-1').multiplyScalar(0.75), toneMapped: false }),
+      desk: new THREE.MeshPhysicalMaterial({ color: c('--void-2'), roughness: 0.15, metalness: 0.25, clearcoat: 1, envMapIntensity: 0.8 }),
       screen: new THREE.MeshStandardMaterial({ color: c('--void'), emissive: c('--window-2'), emissiveIntensity: 1.6 }),
       ceiling: new THREE.MeshStandardMaterial({ color: c('--void'), emissive: c('--window-1'), emissiveIntensity: 2.2 }),
-      // Only the cabin uses transmission (an extra pass of the opaque scene); phones get plain glass.
-      cabin: lowPower
-        ? new THREE.MeshPhysicalMaterial({ color: c('--window-2'), transparent: true, opacity: 0.22, roughness: 0.02, metalness: 0.1, depthWrite: false })
-        : new THREE.MeshPhysicalMaterial({ color: c('--chrome-100'), transmission: 1, thickness: 0.04, roughness: 0.02, ior: 1.5, metalness: 0 }),
+      // extra-clear glass without transmission (which re-renders the scene): reflections carry the material
+      cabin: new THREE.MeshPhysicalMaterial({ color: c('--window-1'), transparent: true, opacity: lowPower ? 0.14 : 0.1, roughness: 0.02, metalness: 0.1, depthWrite: false, envMapIntensity: 1.2, side: THREE.DoubleSide }),
+      brushed: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.28 }),
       band: new THREE.MeshStandardMaterial({ color: c('--chrome-600'), metalness: 0.9, roughness: 0.38 }),
     }
   }, [lowPower])
-  // Glass and metal reflect the frozen city (the cube camera), not Vale's studio strips.
+  // Glass and metal reflect the sky (a small cube of the sky dome, see TowerScene), not Vale's studio strips.
   useEffect(() => {
-    for (const m of [mats.glass, mats.roomPanel, mats.steel, mats.platinum, mats.chrome, mats.band, mats.deck, mats.railGlass, mats.room, mats.desk]) {
+    for (const m of [mats.glass, mats.roomPanel, mats.steel, mats.platinum, mats.chrome, mats.band, mats.deck, mats.railGlass, mats.room, mats.desk, mats.stone, mats.darkGlass, mats.cabin, mats.brushed]) {
       m.envMap = envMap
       m.needsUpdate = true
     }
   }, [envMap, mats])
-  useEffect(() => () => Object.values(mats).forEach((m) => m.dispose()), [mats])
+  useEffect(() => () => Object.values(mats).forEach((m) => {
+    ;(m as THREE.MeshStandardMaterial).map?.dispose()
+    m.dispose()
+  }), [mats])
   return mats
 }
 
@@ -99,26 +166,33 @@ function Pane({ x0, x1, y0, y1, z, material }: { x0: number; x1: number; y0: num
   )
 }
 
-/** One lit trading floor behind the south facade, seen only from the elevator's rail. */
+/**
+ * One trading floor behind the south facade, seen from the elevator's rail: dark glass desks, two screens of
+ * fine curves each, a screen wall at the back, and only indirect light (a ceiling cove and a floor wash).
+ */
 function Room({ y, face, m }: { y: number; face: number; m: Mats }) {
   const { halfWidth: hw, height: h, depth: d } = ROOM
   const zc = face - d / 2
   const desks = [-11, -6.5, 6.5, 11]
   return (
     <group>
-      <mesh position={[0, y - 0.1, zc]} material={m.room}><boxGeometry args={[hw * 2, 0.2, d]} /></mesh>
-      <mesh position={[0, y + h + 0.1, zc]} material={m.room}><boxGeometry args={[hw * 2, 0.2, d]} /></mesh>
+      <mesh position={[0, y - 0.1, zc]} material={m.stone}><boxGeometry args={[hw * 2, 0.2, d]} /></mesh>
+      <mesh position={[0, y + h + 0.1, zc]} material={m.ceilingWash}><boxGeometry args={[hw * 2, 0.2, d]} /></mesh>
       <mesh position={[0, y + h / 2, face - d]} material={m.room}><boxGeometry args={[hw * 2, h, 0.2]} /></mesh>
       <mesh position={[-hw, y + h / 2, zc]} material={m.room}><boxGeometry args={[0.2, h, d]} /></mesh>
       <mesh position={[hw, y + h / 2, zc]} material={m.room}><boxGeometry args={[0.2, h, d]} /></mesh>
-      {/* the shell stays (it closes the facade's translucent panel); the furniture is near-only */}
+      {/* the shell stays (it closes the facade's clear panel); light and furniture are near-only */}
       <Near>
-        <mesh position={[0, y + h - 0.05, zc]} material={m.ceiling}><boxGeometry args={[24, 0.05, 0.3]} /></mesh>
+        <mesh position={[0, y + h - 0.12, face - d + 0.4]} material={m.cove}><boxGeometry args={[hw * 2 - 1, 0.05, 0.05]} /></mesh>
+        <mesh position={[0, y + 0.06, face - d + 0.25]} material={m.cove}><boxGeometry args={[hw * 2 - 1, 0.03, 0.03]} /></mesh>
+        <mesh position={[0, y + 2.1, face - d + 0.12]} material={m.chartScreen}><planeGeometry args={[9, 1.8]} /></mesh>
         {desks.map((x) => (
           <group key={x} position={[x, y, face - 6]}>
-            <mesh position={[0, 0.375, 0]} material={m.desk}><boxGeometry args={[3.2, 0.75, 1]} /></mesh>
-            <mesh position={[-0.7, 1.05, -0.2]} material={m.screen}><boxGeometry args={[1.1, 0.6, 0.04]} /></mesh>
-            <mesh position={[0.7, 1.05, -0.2]} material={m.screen}><boxGeometry args={[1.1, 0.6, 0.04]} /></mesh>
+            <mesh position={[0, 0.74, 0]} material={m.desk}><boxGeometry args={[3.2, 0.04, 1]} /></mesh>
+            <mesh position={[-1.5, 0.37, 0]} material={m.brushed}><boxGeometry args={[0.04, 0.74, 0.9]} /></mesh>
+            <mesh position={[1.5, 0.37, 0]} material={m.brushed}><boxGeometry args={[0.04, 0.74, 0.9]} /></mesh>
+            <mesh position={[-0.62, 1.08, -0.25]} rotation-y={0.12} material={m.chartScreen}><planeGeometry args={[1.05, 0.58]} /></mesh>
+            <mesh position={[0.62, 1.08, -0.25]} rotation-y={-0.12} material={m.chartScreen}><planeGeometry args={[1.05, 0.58]} /></mesh>
           </group>
         ))}
       </Near>
@@ -229,17 +303,21 @@ function Crown({ m }: { m: Mats }) {
   )
 }
 
+/**
+ * The panoramic cabin on its rail: extra-clear glass on three sides, fine brushed-chrome posts and rails, a soft
+ * light ceiling, a control panel on the tower side, and a slim arm to the rail. The rail is a thin brushed blade.
+ */
 function Elevator({ m }: { m: Mats }) {
   const cabin = useRef<THREE.Group>(null)
   const weight = useRef<THREE.Mesh>(null)
-  const consoles = useMemo(() => {
+  const ties = useMemo(() => {
     const out: THREE.Matrix4[] = []
     const q = new THREE.Quaternion()
     for (let y = 10; y < 600; y += 25) {
       const v = VOLUMES.find((x) => y >= x.y0 && y < x.y1) ?? VOLUMES[2]!
       const face = v.size / 2
       const len = RAIL.z - face
-      out.push(new THREE.Matrix4().compose(new THREE.Vector3(RAIL.x + 0.8, y, face + len / 2), q, new THREE.Vector3(2.4, 0.3, len)))
+      out.push(new THREE.Matrix4().compose(new THREE.Vector3(RAIL.x + 0.8, y, face + len / 2), q, new THREE.Vector3(1.8, 0.12, len)))
     }
     return out
   }, [])
@@ -248,25 +326,87 @@ function Elevator({ m }: { m: Mats }) {
     if (cabin.current) cabin.current.position.y = y
     if (weight.current) weight.current.position.y = 600 - y * 0.92
   })
+  const { w, h, d } = CABIN
+  const post = (x: number, z: number) => (
+    <mesh key={`${x}:${z}`} position={[x, h / 2, z]} material={m.brushed}><boxGeometry args={[0.05, h, 0.05]} /></mesh>
+  )
   return (
     <group>
-      <mesh position={[RAIL.x, 300, RAIL.z]} material={m.steel}><boxGeometry args={[0.35, 600, 0.35]} /></mesh>
-      <mesh position={[RAIL.x + 1.6, 300, RAIL.z]} material={m.steel}><boxGeometry args={[0.25, 600, 0.25]} /></mesh>
-      <Instanced matrices={consoles} material={m.steel} />
-      <mesh ref={weight} position={[RAIL.x + 1.6, 300, RAIL.z + 0.45]} material={m.steel}><boxGeometry args={[1.1, 3, 0.5]} /></mesh>
+      <mesh position={[RAIL.x, 300, RAIL.z]} material={m.steel}><boxGeometry args={[0.18, 600, 0.3]} /></mesh>
+      <mesh position={[RAIL.x + 1.6, 300, RAIL.z]} material={m.steel}><boxGeometry args={[0.12, 600, 0.12]} /></mesh>
+      <Instanced matrices={ties} material={m.brushed} />
+      <mesh ref={weight} position={[RAIL.x + 1.6, 300, RAIL.z + 0.3]} material={m.steel}><boxGeometry args={[0.7, 2.4, 0.3]} /></mesh>
       <group ref={cabin} position={[CABIN.x, FLOOR_Y['01'], CABIN.z]}>
-        <mesh position={[0, CABIN.h / 2, 0]} material={m.cabin}><boxGeometry args={[CABIN.w, CABIN.h, CABIN.d]} /></mesh>
-        {[-1, 1].flatMap((sx) => [-1, 1].map((sz) => (
-          <mesh key={`${sx}${sz}`} position={[(sx * CABIN.w) / 2, CABIN.h / 2, (sz * CABIN.d) / 2]} material={m.chrome}>
-            <boxGeometry args={[0.08, CABIN.h, 0.08]} />
-          </mesh>
-        )))}
-        <mesh position={[0, 0.04, 0]} material={m.chrome}><boxGeometry args={[CABIN.w + 0.1, 0.08, CABIN.d + 0.1]} /></mesh>
-        <mesh position={[0, CABIN.h - 0.04, 0]} material={m.chrome}><boxGeometry args={[CABIN.w + 0.1, 0.08, CABIN.d + 0.1]} /></mesh>
-        <mesh position={[0, CABIN.h - 0.14, 0]} material={m.ceiling}><boxGeometry args={[CABIN.w - 0.4, 0.04, 0.2]} /></mesh>
+        {/* glass: front, sides (the back, against the rail, is the control panel) */}
+        <mesh position={[0, h / 2, d / 2]} material={m.cabin}><planeGeometry args={[w, h]} /></mesh>
+        <mesh position={[-w / 2, h / 2, 0]} rotation-y={Math.PI / 2} material={m.cabin}><planeGeometry args={[d, h]} /></mesh>
+        <mesh position={[w / 2, h / 2, 0]} rotation-y={Math.PI / 2} material={m.cabin}><planeGeometry args={[d, h]} /></mesh>
+        {post(-w / 2, d / 2)}{post(w / 2, d / 2)}{post(-w / 2, -d / 2)}{post(w / 2, -d / 2)}
+        <mesh position={[0, 0.05, 0]} material={m.stone}><boxGeometry args={[w + 0.06, 0.1, d + 0.06]} /></mesh>
+        <mesh position={[0, h, 0]} material={m.brushed}><boxGeometry args={[w + 0.06, 0.1, d + 0.06]} /></mesh>
+        <mesh position={[0, h - 0.06, 0]} rotation-x={Math.PI / 2} material={m.softPanel}><planeGeometry args={[w - 0.3, d - 0.3]} /></mesh>
+        <mesh position={[0, 1.0, d / 2 - 0.08]} rotation-z={Math.PI / 2} material={m.brushed}><cylinderGeometry args={[0.02, 0.02, w - 0.2, 10]} /></mesh>
+        <mesh position={[0, h / 2, -d / 2 + 0.03]} material={m.darkGlass}><boxGeometry args={[w, h, 0.06]} /></mesh>
+        <mesh position={[w / 2 - 0.45, 1.25, -d / 2 + 0.07]} material={m.chartScreen}><planeGeometry args={[0.28, 0.42]} /></mesh>
         {/* the arm that holds the cabin on its rail */}
-        <mesh position={[0, CABIN.h / 2, -(CABIN.d / 2) - 0.4]} material={m.steel}><boxGeometry args={[0.6, CABIN.h * 0.8, 0.8]} /></mesh>
+        <mesh position={[0, h / 2, -d / 2 - 0.45]} material={m.brushed}><boxGeometry args={[0.3, h * 0.7, 0.9]} /></mesh>
       </group>
+    </group>
+  )
+}
+
+/**
+ * One light rides with the cabin and models the Vale of the floor in view. A single light that moves, never one
+ * that hides: the light count stays constant, so no shader ever recompiles mid-scroll.
+ */
+function FloorKey() {
+  const key = useRef<THREE.PointLight>(null)
+  const color = useMemo(() => readTokenColor('--window-1'), [])
+  useFrame(() => {
+    const y = towerLive.cabinY
+    const v = VOLUMES.find((x) => y >= x.y0 - 1 && y < x.y1) ?? VOLUMES[2]!
+    key.current?.position.set(3.5, y + 2.5, v.size / 2 - 0.8)
+  })
+  return <pointLight ref={key} color={color} intensity={70} distance={12} decay={2} position={[3.5, FLOOR_Y['01'] + 3.2, 24]} />
+}
+
+/**
+ * The summit penthouse (y 580–586, inside the crown, above the open deck): polished dark stone, light lines in
+ * the ceiling, a floor-to-ceiling south glass wall with fine mullions (one either side of the MD's mark), a low
+ * credenza and a floor lamp. One soft point light models the MD; the city does the rest, through the glass.
+ */
+function Penthouse({ m }: { m: Mats }) {
+  const { y, height: h, glassZ: gz } = PENTHOUSE
+  const half = CROWN.size / 2 - 0.5
+  const posts = useMemo(() => {
+    const out: THREE.Matrix4[] = []
+    for (let x = -half + 3; x < half; x += 3) {
+      out.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y + h / 2, gz + 0.04), new THREE.Quaternion(), new THREE.Vector3(0.04, h, 0.08)))
+    }
+    return out
+  }, [half, y, h, gz])
+  const light = useMemo(() => readTokenColor('--window-1'), [])
+  const zc = (gz - half) / 2
+  return (
+    <group>
+      <mesh position={[0, y - 0.15, zc]} material={m.stone}><boxGeometry args={[half * 2, 0.3, gz + half]} /></mesh>
+      <mesh position={[0, y + h + 0.15, zc]} material={m.ceilingWash}><boxGeometry args={[half * 2, 0.3, gz + half]} /></mesh>
+      <mesh position={[0, y + h / 2, gz]} material={m.roomPanel}><planeGeometry args={[half * 2, h]} /></mesh>
+      <Instanced matrices={posts} material={m.brushed} />
+      <mesh position={[-half, y + h / 2, zc]} material={m.room}><boxGeometry args={[0.2, h, gz + half]} /></mesh>
+      <mesh position={[half, y + h / 2, zc]} material={m.room}><boxGeometry args={[0.2, h, gz + half]} /></mesh>
+      <Near>
+        {[9, 14, 19].map((z) => (
+          <mesh key={z} position={[0, y + h - 0.02, z]} material={m.cove}><boxGeometry args={[half * 1.6, 0.03, 0.06]} /></mesh>
+        ))}
+        <mesh position={[7.6, y + 0.3, gz - 0.7]} material={m.darkGlass}><boxGeometry args={[3.2, 0.6, 0.6]} /></mesh>
+        <mesh position={[0.6, y + 0.8, gz - 0.9]} material={m.brushed}><cylinderGeometry args={[0.015, 0.015, 1.6, 8]} /></mesh>
+        <mesh position={[0.6, y + 1.62, gz - 0.9]} material={m.cove}><cylinderGeometry args={[0.16, 0.2, 0.12, 20, 1, true]} /></mesh>
+        <mesh position={[0.6, y + 0.01, gz - 0.9]} material={m.brushed}><cylinderGeometry args={[0.16, 0.16, 0.02, 20]} /></mesh>
+      </Near>
+      {/* outside <Near>: hiding a light changes the light count, and every shader would recompile mid-scroll */}
+      <pointLight position={[6.5, y + 1.9, 18]} color={light} intensity={28} distance={12} decay={2} />
+      <pointLight position={[-1.5, y + 2.2, 19.5]} color={light} intensity={25} distance={9} decay={2} />
     </group>
   )
 }
@@ -286,8 +426,21 @@ export function Near({ children }: { children: ReactNode }) {
 
 export default function TowerModel({ envMap, lowPower }: { envMap: THREE.Texture | null; lowPower: boolean }) {
   const m = useTowerMaterials(envMap, lowPower)
+  // East, west and north: steel blades every 1.5 m. South (the face the rail looks into): fine hairlines every
+  // 3 m, so the floors read through the glass instead of behind bars.
   const mullions = useMemo(
-    () => VOLUMES.flatMap((v) => bladeMatrices(v.size, v.y0, v.y1, 1.5, 0.12, 0.25)),
+    () => VOLUMES.flatMap((v) => bladeMatrices(v.size, v.y0, v.y1, 1.5, 0.12, 0.25, () => true)),
+    [],
+  )
+  const hairlines = useMemo(
+    () => VOLUMES.flatMap((v) => {
+      const out: THREE.Matrix4[] = []
+      const h = v.y1 - v.y0
+      for (let x = -v.size / 2 + 1.5; x < v.size / 2; x += 3) {
+        out.push(new THREE.Matrix4().compose(new THREE.Vector3(x, v.y0 + h / 2, v.size / 2 + 0.05), new THREE.Quaternion(), new THREE.Vector3(0.03, h, 0.07)))
+      }
+      return out
+    }),
     [],
   )
   // +x, −x, +y, −y, +z (south: built in pieces around the room), −z
@@ -306,8 +459,11 @@ export default function TowerModel({ envMap, lowPower }: { envMap: THREE.Texture
         )
       })}
       <Instanced matrices={mullions} material={m.steel} />
+      <Instanced matrices={hairlines} material={m.room} />
       <Crown m={m} />
+      <Penthouse m={m} />
       <Near><Elevator m={m} /></Near>
+      <FloorKey />
     </group>
   )
 }
