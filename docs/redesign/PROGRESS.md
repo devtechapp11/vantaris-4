@@ -456,7 +456,41 @@ Reproduced in production with a real wheel scroll in Playwright. `scrollY` kept 
 - **Copy.** The rooftop caption reads `ROOFTOP DECK · ELEVATION 600M`, as asked again. The bubble reads `TOWER 600 M // DECK {y} M` so the two numbers don't contradict each other.
 - **Checks.** Continuous wheel scroll on the production build at 1440 and 375: all 8 acts, no console errors. Captures inspected; stills, poster and OG image regenerated.
 
+## Tower v4: collision-free camera, the app's Vale head, GLSL shaders (4 Dec 2026)
+
+- **The black screen at « DECK 543 M ».** Measured first:
+  - `scripts/check-camera.mjs` (`npm run check:camera`) samples the camera over the whole scroll: 4,001 points × 3 aspect ratios. It shows the old path never entered the tower; the new one doesn't either.
+  - The black frames came from where the camera was looking. On the rail between floors, it faced the tower's dark glass and bracing 13 m away. Crossing the portal, it faced the unlit terrace.
+- **Camera fixes.**
+  - Between floors, the panoramic cabin turns its gaze out over the river toward the far bank's lit skyline, then back to the floor on arrival. The turn is a quaternion slerp that passes east across the neighbouring towers.
+  - The approach enters the crown through the south portal above the glass railing, keeping under the slab. A new keyframe, KF3d, makes the 180° turn toward the river sweep west across the city (peak ~90° per 1 % of scroll).
+  - Rooftop: `(-13, 572.3, 9) → (6, 571.4, 48)`, 55 mm. The three Vales stand together at the railing, seen from 3/4 behind.
+  - Camera, target, focal length and cabin are damped (`THREE.MathUtils.damp`, λ = 9), with a snap on both hard cuts and in captures.
+  - The SplitFlap flips discretely when the floor changes, so there is nothing continuous to damp there.
+- **Vale's head.** The app's Vale has no separate helmet: it is the procedural pebble of `src/vale/valeShape.ts`, with its visor band and eyes painted by the material's shader. Remodelling it in Blender would only have produced an approximation. Instead, the landing mounts that exact geometry and shader (`makeValeBody` / `makeValeMaterial`) on each body's chrome neck, 32 cm wide, with the app's blink. The MD's eyes on the summit use the shader's own `uEyeGlow`. No app file was modified.
+- **Blender** (`node scripts/build-3d-assets.mjs`).
+  - The bodies lose their old helmet and gain chrome hands with five stylised fingers (two phalanges each, slightly curled).
+  - The Analyst holds a trading tablet with a lit screen instead of the cup.
+  - The cabin gains a cold-white LED band around its ceiling, a floor indicator, call buttons and thin mullions.
+  - Hoist cables and the counterweight's cable follow the cabin at runtime.
+- **GLSL.**
+  - *Interior mapping* on the city's lit windows: the view ray, in each building's own axes, is cast into a 3 × 4 m room 3.5–7 m deep. The room has a ceiling with light panels, a back wall with desks and screens in silhouette, side walls and a floor; its perspective shifts as the camera moves. Glass Fresnel is applied on top.
+  - Far away (under ~3 px per window), windows regroup into cells 2ⁿ larger, each at most one point of light that twinkles. This replaces the facade average that made the grey blocks at 2 km in the penthouse view.
+  - *Atmosphere*: in-scattering that thins with altitude (320 m scale height) and grows with distance, shared by the city and the river. It tints toward the horizon sky, and at sunset toward the copper sun in its direction. At night it is the deep blue halo `--sky-1` (#0E1A2E), never grey. The sunset sky now reaches `--void` at the zenith.
+  - *River*: five travelling wave trains (9–140 m, wind-sea speeds) plus two octaves of value noise with analytic gradient, faded with distance. City-light streaks are keyed by the reflected ray's azimuth, so they run toward the viewer and break up with the ripples. Fresnel is kept.
+- **Penthouse.**
+  - Coffered platinum ceiling on a 3 m grid, with a grazing light line along each beam.
+  - The polished black stone floor reflects the MD: his figure is mirrored inside the slab (which is now 2.2 m deep) under a stone that is 80 % opaque. This costs no extra render pass.
+  - The slab's underside (the terrace ceiling) carries light lines every 3 m.
+- **Lighting and post-processing.**
+  - The HDRI, three Lightformers and the ice rim light (`--prism-ice`) were already in place.
+  - ACES Filmic tone mapping and a selective Bloom (luminance threshold 1.1: only the eyes, lights and LEDs) are unchanged.
+- **Checks.** Captures at 10 scroll positions (0, 8, 18, 26, 32, 44, 60, 76, 92 and 100 %) at 1440 and 375 on build + preview (`qa/tw/pct.mjs`), each one inspected.
+
 ## Décisions prises par défaut
+
+- The v4 prompt puts the elevator rail at « x = +26 ». It stays at x = 12, z = 26.6: on the south face, it is the rail the floor shots are framed from. Moving it to the east corner would have meant re-framing all three floors. The cables and counterweight run along the existing rail.
+- Vale's head is the app's code itself, not a copy remodelled in Blender (« reproduis cette géométrie exacte »): the most exact reproduction is the same geometry and the same shader.
 
 - The 3D prompt asks for an « ambre » sunset and a « bronze fumé » exoskeleton. Both conflict with the standing rule (no gold, yellow or amber), so the sunset stays copper and peach (`--sunset-warm`, `--prism-peach`) and the exoskeleton is dark steel (`--steel-700`).
 
@@ -469,5 +503,4 @@ Reproduced in production with a real wheel scroll in Playwright. `scrollY` kept 
 
 - Software rendering (SwiftShader, used in CI captures) runs at 1–8 fps; real-GPU smoothness needs a check on a physical device.
 - **Penthouse depth of field: not shipped.** Postprocessing's DepthOfField reads the depth buffer, which the scene's `logarithmicDepthBuffer` encodes differently. The shader blur I tried (windows merged into blocks of light) read as grey stone, so it was removed.
-- In the penthouse, some towers at mid-distance (~2 km) still read as dim grey volumes.
 - The plans sheet in the penthouse scrolls on its own at 900 px of height; a wheel at the end of the page scrolls it, by design (`allowNestedScroll`).
