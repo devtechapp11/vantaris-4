@@ -127,12 +127,15 @@ void main() {
     vec3 key = vec3(vId, cell.x + face * 97.0, cell.y);
     float h = hash13(key);
     float flicker = 0.015 * sin(uTime * 0.2 + vId * 1.7);
-    float lit = step(h, uLit + flicker) * pane * (1.0 - parapet);
+    // offices light by bay (3 windows) and floor, with the odd window dark inside a lit bay: real towers at
+    // night show lit floors and suites, not confetti
+    float bay = hash13(vec3(vId, floor(cell.x / 3.0) + face * 97.0, cell.y));
+    float lit = step(bay, uLit + flicker) * step(0.12, h) * pane * (1.0 - parapet);
     float warm = step(hash13(key + 17.0), 0.03);          // ≤ 3 % de fenêtres pêche
     vec3 lightCol = mix(mix(uWindow1, uWindow2, hash13(key + 5.0)), uWindowWarm, warm);
     // depth: brighter under the ceiling, falling to the sill; some rooms dimmer (blinds, deep plans)
     float depth = mix(0.55, 1.0, smoothstep(0.2, 0.95, f.y)) * mix(0.45, 1.0, hash13(key + 9.0));
-    vec3 glass = uGlass * 0.6 + sky * (fres * 0.85 + 0.05);
+    vec3 glass = uGlass * 0.6 + sky * (fres * 0.5 + 0.04);
     float glint = pow(max(dot(R, normalize(uSunDir)), 0.0), 90.0) * uSunAmt;
     glass += uSunColor * glint * 0.6;
     vec3 frame = mix(uFacade * 0.6, uFacade * 0.9 + sky * 0.06, parapet);
@@ -143,7 +146,8 @@ void main() {
     // once a window cell shrinks under ~2 px it can only alias: fade to the facade's average light instead
     vec2 px = fwidth(vec2(along, vLocal.y) / cellSize);
     float far = smoothstep(0.25, 0.6, max(px.x, px.y));
-    vec3 avg = mix(col, mix(uWindow1, uWindow2, 0.5), uLit * 0.22 * (0.3 + 1.2 * hash13(vec3(vId, face, 3.0))));
+    // far: the dark glass (its sky reflection is a sliver at that size) under the facade's average light
+    vec3 avg = mix(col * 0.4, mix(uWindow1, uWindow2, 0.5), uLit * 0.22 * (0.3 + 1.2 * hash13(vec3(vId, face, 3.0))));
     col = mix(near, avg, far);
     col = mix(col, uFogColor, fogF * mix(1.0, 0.45, lit * (1.0 - far)));
     gl_FragColor = vec4(col, 1.0);

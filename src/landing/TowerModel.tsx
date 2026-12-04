@@ -1,5 +1,6 @@
 import { use, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
+import { useGLTF, useTexture } from '@react-three/drei'
 import * as THREE from 'three'
 import { readTokenColor } from './cityMaterials'
 import { FLOOR_Y, PENTHOUSE } from './towerCamera'
@@ -19,8 +20,11 @@ export const VOLUMES: readonly Volume[] = [
 const LOBBY = 12
 const CROWN = { y0: 570, y1: 600, size: 46, portal: 8, portalTop: 592 }
 const ROOM = { halfWidth: 15, height: 4, depth: 10 }
-export const RAIL = { x: 12, z: 25.5 }
-const CABIN = { x: 12, z: 27, w: 3, h: 3.2, d: 3 }
+// the rail stands clear of the exoskeleton's south members (face + 0.2 → face + 0.9)
+export const RAIL = { x: 12, z: 26.6 }
+const CABIN = { x: 12, z: 28.1, w: 3, h: 3.2, d: 3 }
+export const TOWER_MODELS = ['/models/vantaris-tower.glb', '/models/elevator-cabin.glb']
+export const preloadTower = () => TOWER_MODELS.forEach((u) => useGLTF.preload(u))
 
 type Mats = ReturnType<typeof useTowerMaterials>
 
@@ -81,14 +85,22 @@ function chartTexture(line: THREE.Color) {
 }
 
 function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
+  // brushed steel: Poly Haven's scratched plate (roughness + normal), stretched along each member's length
+  const [rough, normal] = useTexture(['/textures/steel-rough.jpg', '/textures/steel-normal.jpg'])
   const mats = useMemo(() => {
     const c = (n: string) => readTokenColor(n)
+    for (const t of [rough!, normal!]) {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+      t.anisotropy = 4
+    }
+    const steelMaps = { roughnessMap: rough, normalMap: normal, normalScale: new THREE.Vector2(0.35, 0.35) }
     return {
+      exo: new THREE.MeshStandardMaterial({ color: c('--steel-700'), metalness: 0.85, roughness: 0.34, envMapIntensity: 1.1 }),
       glass: new THREE.MeshPhysicalMaterial({ color: c('--glass-tower'), metalness: 0.2, roughness: 0.05, envMapIntensity: 1.3 }),
       // extra-clear: the floors are seen through it
       roomPanel: new THREE.MeshPhysicalMaterial({ color: c('--window-2'), metalness: 0.1, roughness: 0.03, transparent: true, opacity: 0.08, depthWrite: false, envMapIntensity: 0.6 }),
       hidden: new THREE.MeshBasicMaterial({ visible: false }),
-      steel: new THREE.MeshStandardMaterial({ color: c('--chrome-600'), metalness: 0.9, roughness: 0.35 }),
+      steel: new THREE.MeshStandardMaterial({ color: c('--chrome-600'), metalness: 0.9, roughness: 0.6, ...steelMaps }),
       platinum: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.18 }),
       chrome: new THREE.MeshStandardMaterial({ color: c('--chrome-100'), metalness: 1, roughness: 0.06 }),
       lobby: new THREE.MeshStandardMaterial({ color: c('--graphite'), emissive: c('--window-1'), emissiveIntensity: 1.25 }),
@@ -108,13 +120,13 @@ function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
       ceiling: new THREE.MeshStandardMaterial({ color: c('--void'), emissive: c('--window-1'), emissiveIntensity: 2.2 }),
       // extra-clear glass without transmission (which re-renders the scene): reflections carry the material
       cabin: new THREE.MeshPhysicalMaterial({ color: c('--window-1'), transparent: true, opacity: lowPower ? 0.14 : 0.1, roughness: 0.02, metalness: 0.1, depthWrite: false, envMapIntensity: 1.2, side: THREE.DoubleSide }),
-      brushed: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.28 }),
+      brushed: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.5, ...steelMaps }),
       band: new THREE.MeshStandardMaterial({ color: c('--chrome-600'), metalness: 0.9, roughness: 0.38 }),
     }
-  }, [lowPower])
+  }, [lowPower, rough, normal])
   // Glass and metal reflect the sky (a small cube of the sky dome, see TowerScene), not Vale's studio strips.
   useEffect(() => {
-    for (const m of [mats.glass, mats.roomPanel, mats.steel, mats.platinum, mats.chrome, mats.band, mats.deck, mats.railGlass, mats.room, mats.desk, mats.stone, mats.darkGlass, mats.cabin, mats.brushed]) {
+    for (const m of [mats.exo, mats.glass, mats.roomPanel, mats.steel, mats.platinum, mats.chrome, mats.band, mats.deck, mats.railGlass, mats.room, mats.desk, mats.stone, mats.darkGlass, mats.cabin, mats.brushed]) {
       m.envMap = envMap
       m.needsUpdate = true
     }
@@ -123,6 +135,7 @@ function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
     ;(m as THREE.MeshStandardMaterial).map?.dispose()
     m.dispose()
   }), [mats])
+  useEffect(() => () => [rough, normal].forEach((t) => t?.dispose()), [rough, normal])
   return mats
 }
 
@@ -269,10 +282,6 @@ function useEngraving() {
 }
 
 function Crown({ m }: { m: Mats }) {
-  const blades = useMemo(
-    () => bladeMatrices(CROWN.size, CROWN.y0, CROWN.y1, 2, 0.3, 0.8, (x) => Math.abs(x) < CROWN.portal),
-    [],
-  )
   const engraving = useEngraving()
   const bandFront = useMemo(() => {
     const mat = m.band.clone()
@@ -288,18 +297,37 @@ function Crown({ m }: { m: Mats }) {
   const bandMats = useMemo(() => [m.band, m.band, m.band, m.band, bandFront, m.band], [m.band, bandFront])
   return (
     <group>
-      <Instanced matrices={blades} material={m.platinum} />
-      <mesh position={[0, 595, 23]} material={bandMats}><boxGeometry args={[40, 6, 0.3]} /></mesh>
-      {/* the portal's lintel and the crown's top ring tie the blades together */}
-      <mesh position={[0, CROWN.y1 - 0.2, half + 0.4]} material={m.platinum}><boxGeometry args={[CROWN.size + 1.6, 0.4, 0.8]} /></mesh>
-      <mesh position={[0, CROWN.y1 - 0.2, -half - 0.4]} material={m.platinum}><boxGeometry args={[CROWN.size + 1.6, 0.4, 0.8]} /></mesh>
-      <mesh position={[half + 0.4, CROWN.y1 - 0.2, 0]} material={m.platinum}><boxGeometry args={[0.8, 0.4, CROWN.size]} /></mesh>
-      <mesh position={[-half - 0.4, CROWN.y1 - 0.2, 0]} material={m.platinum}><boxGeometry args={[0.8, 0.4, CROWN.size]} /></mesh>
+      {/* the platinum blades and the top ring are in the tower model (Shell) */}
+      <mesh position={[0, 595, half]} material={bandMats}><boxGeometry args={[40, 6, 0.3]} /></mesh>
       {/* terrace: graphite deck, glass railing (no transmission) with a chrome handrail */}
       <mesh position={[0, CROWN.y0 - 0.15, 0]} material={m.deck}><boxGeometry args={[CROWN.size, 0.3, CROWN.size]} /></mesh>
       <mesh position={[0, CROWN.y0 + 0.55, 22]} material={m.railGlass}><planeGeometry args={[CROWN.size - 2, 1.1]} /></mesh>
       <mesh position={[0, CROWN.y0 + 1.1, 22]} rotation={[0, 0, Math.PI / 2]} material={m.chrome}><cylinderGeometry args={[0.03, 0.03, CROWN.size - 2, 12]} /></mesh>
     </group>
+  )
+}
+
+/**
+ * A Blender model (scripts/build-3d-assets.mjs) drawn with this file's materials: one mesh per material name.
+ * Node matrices are kept, since the quantised meshes carry their scale and offset there.
+ */
+function ModelParts({ url, materials }: { url: string; materials: Record<string, THREE.Material> }) {
+  const { scene } = useGLTF(url)
+  const parts = useMemo(() => {
+    const out: { name: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = []
+    scene.updateMatrixWorld(true)
+    scene.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      if (mesh.isMesh) out.push({ name: (mesh.material as THREE.Material).name, geometry: mesh.geometry, matrix: mesh.matrixWorld.clone() })
+    })
+    return out
+  }, [scene])
+  return (
+    <>
+      {parts.map((p, i) => materials[p.name] && (
+        <mesh key={i} geometry={p.geometry} material={materials[p.name]} matrix={p.matrix} matrixAutoUpdate={false} />
+      ))}
+    </>
   )
 }
 
@@ -326,10 +354,7 @@ function Elevator({ m }: { m: Mats }) {
     if (cabin.current) cabin.current.position.y = y
     if (weight.current) weight.current.position.y = 600 - y * 0.92
   })
-  const { w, h, d } = CABIN
-  const post = (x: number, z: number) => (
-    <mesh key={`${x}:${z}`} position={[x, h / 2, z]} material={m.brushed}><boxGeometry args={[0.05, h, 0.05]} /></mesh>
-  )
+  const { w, d } = CABIN
   return (
     <group>
       <mesh position={[RAIL.x, 300, RAIL.z]} material={m.steel}><boxGeometry args={[0.18, 600, 0.3]} /></mesh>
@@ -337,19 +362,8 @@ function Elevator({ m }: { m: Mats }) {
       <Instanced matrices={ties} material={m.brushed} />
       <mesh ref={weight} position={[RAIL.x + 1.6, 300, RAIL.z + 0.3]} material={m.steel}><boxGeometry args={[0.7, 2.4, 0.3]} /></mesh>
       <group ref={cabin} position={[CABIN.x, FLOOR_Y['01'], CABIN.z]}>
-        {/* glass: front, sides (the back, against the rail, is the control panel) */}
-        <mesh position={[0, h / 2, d / 2]} material={m.cabin}><planeGeometry args={[w, h]} /></mesh>
-        <mesh position={[-w / 2, h / 2, 0]} rotation-y={Math.PI / 2} material={m.cabin}><planeGeometry args={[d, h]} /></mesh>
-        <mesh position={[w / 2, h / 2, 0]} rotation-y={Math.PI / 2} material={m.cabin}><planeGeometry args={[d, h]} /></mesh>
-        {post(-w / 2, d / 2)}{post(w / 2, d / 2)}{post(-w / 2, -d / 2)}{post(w / 2, -d / 2)}
-        <mesh position={[0, 0.05, 0]} material={m.stone}><boxGeometry args={[w + 0.06, 0.1, d + 0.06]} /></mesh>
-        <mesh position={[0, h, 0]} material={m.brushed}><boxGeometry args={[w + 0.06, 0.1, d + 0.06]} /></mesh>
-        <mesh position={[0, h - 0.06, 0]} rotation-x={Math.PI / 2} material={m.softPanel}><planeGeometry args={[w - 0.3, d - 0.3]} /></mesh>
-        <mesh position={[0, 1.0, d / 2 - 0.08]} rotation-z={Math.PI / 2} material={m.brushed}><cylinderGeometry args={[0.02, 0.02, w - 0.2, 10]} /></mesh>
-        <mesh position={[0, h / 2, -d / 2 + 0.03]} material={m.darkGlass}><boxGeometry args={[w, h, 0.06]} /></mesh>
-        <mesh position={[w / 2 - 0.45, 1.25, -d / 2 + 0.07]} material={m.chartScreen}><planeGeometry args={[0.28, 0.42]} /></mesh>
-        {/* the arm that holds the cabin on its rail */}
-        <mesh position={[0, h / 2, -d / 2 - 0.45]} material={m.brushed}><boxGeometry args={[0.3, h * 0.7, 0.9]} /></mesh>
+        <ModelParts url="/models/elevator-cabin.glb" materials={{ glass: m.cabin, chrome: m.brushed, ceiling: m.softPanel, panel: m.darkGlass, floor: m.stone }} />
+        <mesh position={[w / 2 - 0.45, 1.25, -d / 2 + 0.1]} material={m.chartScreen}><planeGeometry args={[0.26, 0.4]} /></mesh>
       </group>
     </group>
   )
@@ -365,7 +379,9 @@ function FloorKey() {
   useFrame(() => {
     const y = towerLive.cabinY
     const v = VOLUMES.find((x) => y >= x.y0 - 1 && y < x.y1) ?? VOLUMES[2]!
-    key.current?.position.set(3.5, y + 2.5, v.size / 2 - 0.8)
+    // above the floors (rooftop, penthouse) it parks far below, out of reach: behind the MD it would put a
+    // hot spot on his chrome
+    key.current?.position.set(3.5, y > 470 ? -100 : y + 2.5, v.size / 2 - 0.8)
   })
   return <pointLight ref={key} color={color} intensity={70} distance={12} decay={2} position={[3.5, FLOOR_Y['01'] + 3.2, 24]} />
 }
@@ -406,7 +422,7 @@ function Penthouse({ m }: { m: Mats }) {
       </Near>
       {/* outside <Near>: hiding a light changes the light count, and every shader would recompile mid-scroll */}
       <pointLight position={[6.5, y + 1.9, 18]} color={light} intensity={28} distance={12} decay={2} />
-      <pointLight position={[-1.5, y + 2.2, 19.5]} color={light} intensity={25} distance={9} decay={2} />
+
     </group>
   )
 }
@@ -459,6 +475,9 @@ export default function TowerModel({ envMap, lowPower }: { envMap: THREE.Texture
         )
       })}
       <Instanced matrices={mullions} material={m.steel} />
+      {/* the dark steel exoskeleton (corner columns, belt trusses, X-bracing; open bands at the trading floors
+          on the south face) and the crown's platinum blades */}
+      <ModelParts url="/models/vantaris-tower.glb" materials={{ exo: m.exo, platinum: m.platinum }} />
       <Instanced matrices={hairlines} material={m.room} />
       <Crown m={m} />
       <Penthouse m={m} />

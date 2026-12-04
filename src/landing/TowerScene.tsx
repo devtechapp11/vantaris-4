@@ -11,6 +11,8 @@ import {
 import { BANK, buildCity, buildFarBank, FAMILIES } from './cityLayout'
 import { cabinY, PENT_CUT_AT, rooftopShake, ROOF_CUT_AT, sampleCamera, type CameraSample } from './towerCamera'
 import { CRASH_AT, towerState } from './towerTimeline'
+import { preloadVales } from './ValeFigure'
+import { preloadTower } from './TowerModel'
 import { cutBus, towerLive } from './towerLive'
 import TowerModel, { Near } from './TowerModel'
 import TowerVales from './TowerVales'
@@ -97,13 +99,44 @@ function SkyNowDriver() {
   return null
 }
 
+// the scene's chunk loads during the preloader: start fetching the models at once
+preloadVales()
+preloadTower()
+
+/** Stepped crowns: on most towers over 140 m, a narrower tier on the roof, so the skyline is not all boxes. */
+function tiersOf(families: Float32Array[]) {
+  const out: number[] = []
+  const m = new THREE.Matrix4()
+  const p = new THREE.Vector3()
+  const q = new THREE.Quaternion()
+  const sc = new THREE.Vector3()
+  let seed = 41
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  for (const arr of families) {
+    for (let i = 0; i < arr.length; i += 16) {
+      m.fromArray(arr, i).decompose(p, q, sc)
+      if (sc.y < 140 || rnd() > 0.65) continue
+      const k = 0.55 + rnd() * 0.25
+      const h = sc.y * (0.08 + rnd() * 0.14)
+      m.compose(p.setY(sc.y), q, sc.set(sc.x * k, h, sc.z * k)).toArray(out, out.length)
+    }
+  }
+  return new Float32Array(out)
+}
+
 function City() {
   const palette = useMemo(readCityPalette, [])
   const mat = useMemo(() => createBuildingMaterial(palette, readSunColor()), [palette])
   const geo = useMemo(createBuildingGeometry, [])
   const layout = useMemo(() => {
     const city = buildCity()
-    return [...FAMILIES.map((f) => ({ key: f.id, matrices: city[f.id], count: f.count })), ...buildFarBank().map((m, k) => ({ key: BANK[k]!.id, matrices: m, count: BANK[k]!.count }))]
+    const bank = buildFarBank()
+    const tiers = tiersOf([...FAMILIES.map((f) => city[f.id]), ...bank])
+    return [
+      ...FAMILIES.map((f) => ({ key: f.id, matrices: city[f.id], count: f.count })),
+      ...bank.map((m, k) => ({ key: BANK[k]!.id, matrices: m, count: BANK[k]!.count })),
+      { key: 'tiers', matrices: tiers, count: tiers.length / 16 },
+    ]
   }, [])
   const fog = useFogColors()
   const refs = useRef<(THREE.InstancedMesh | null)[]>([])
@@ -208,17 +241,23 @@ function Lights() {
 }
 
 /** Vale's studio: three vertical strips that carve the V silhouette (chrome needs something to reflect). */
+/**
+ * What the Vales' chrome reflects: a real dusk HDRI (Poly Haven, CC0) with studio strips over it, two cool
+ * verticals and an ice rim behind. Its intensity follows the hour: full at sunset, lower at blue hour,
+ * lowest at night, so the chrome dims with the sky instead of glowing in the dark.
+ */
 function ValeLight() {
-  const bg = useMemo(() => readTokenColor('--steel-700'), [])
+  const ice = useMemo(() => readTokenColor('--prism-ice'), [])
+  const { scene } = useThree()
+  useFrame(() => {
+    const s = towerState.sky
+    scene.environmentIntensity = s < 1 ? THREE.MathUtils.lerp(1, 0.62, s) : THREE.MathUtils.lerp(0.62, 0.42, s - 1)
+  })
   return (
-    <Environment resolution={256} frames={1}>
-      <mesh scale={30}>
-        <sphereGeometry args={[1, 16, 16]} />
-        <meshBasicMaterial color={bg} side={THREE.BackSide} />
-      </mesh>
-      <Lightformer form="rect" intensity={2} position={[-4, 1, 2]} rotation-y={Math.PI / 2.5} scale={[1, 6, 1]} />
-      <Lightformer form="rect" intensity={3} position={[4, 1, 2]} rotation-y={-Math.PI / 2.5} scale={[1, 6, 1]} />
-      <Lightformer form="rect" intensity={4} position={[0, 2, -5]} scale={[1, 6, 1]} />
+    <Environment files="/hdri/nyc-sunset.hdr" resolution={256} frames={1}>
+      <Lightformer form="rect" intensity={1.3} position={[-4, 1, 2]} rotation-y={Math.PI / 2.5} scale={[1, 6, 1]} />
+      <Lightformer form="rect" intensity={1.7} position={[4, 1, 2]} rotation-y={-Math.PI / 2.5} scale={[1, 6, 1]} />
+      <Lightformer form="rect" intensity={2.2} color={ice} position={[0, 2, -5]} scale={[1.2, 6, 1]} />
     </Environment>
   )
 }

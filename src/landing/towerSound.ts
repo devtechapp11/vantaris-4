@@ -49,7 +49,24 @@ function startBed(e: Engine & { ctx: AudioContext }): Bed {
   lp.frequency.value = 400
   const wind = ctx.createGain()
   wind.gain.value = 0
-  noise.connect(lp).connect(wind).connect(e.master)
+  // gusts: two slow, unrelated LFOs swell the wind and open its filter (a whoosh, not a steady hiss)
+  const gust = ctx.createGain()
+  gust.gain.value = 0.65
+  const lfoA = ctx.createOscillator()
+  const lfoB = ctx.createOscillator()
+  lfoA.frequency.value = 0.11
+  lfoB.frequency.value = 0.043
+  const gustDepth = ctx.createGain()
+  gustDepth.gain.value = 0.22
+  const sweep = ctx.createGain()
+  sweep.gain.value = 180
+  ;[lfoA, lfoB].forEach((o) => {
+    o.connect(gustDepth)
+    o.connect(sweep)
+  })
+  gustDepth.connect(gust.gain)
+  sweep.connect(lp.frequency)
+  noise.connect(lp).connect(gust).connect(wind).connect(e.master)
 
   const city = ctx.createOscillator()
   city.frequency.value = 55
@@ -68,13 +85,13 @@ function startBed(e: Engine & { ctx: AudioContext }): Bed {
   motor.connect(e.master)
 
   const t = ctx.currentTime
-  ;[noise, city, m1, m2].forEach((s) => s.start(t))
+  ;[noise, city, m1, m2, lfoA, lfoB].forEach((s) => s.start(t))
   return {
     wind, hum, motor,
     stop() {
       const now = ctx.currentTime
       ;[wind, hum, motor].forEach((g) => g.gain.setTargetAtTime(0, now, 0.1))
-      ;[noise, city, m1, m2].forEach((s) => s.stop(now + 0.6))
+      ;[noise, city, m1, m2, lfoA, lfoB].forEach((s) => s.stop(now + 0.6))
     },
   }
 }
