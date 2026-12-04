@@ -304,3 +304,44 @@ New sounds: `sfx.openingBell`, `sfx.ding`, `sfx.flap`. Shots: `design/qa/p10`.
   - a stale preview server still listens on port 4173 (stopping it was refused by the session's safety mode);
   - the QA server is on 4180.
 - The existing problem combo (`combo_multiplier`: ×5 from 10 in a row) differs from V4 lessons (×5 from 8). It was left unchanged.
+
+---
+
+# Vantaris Tower · NYC Skyline (branch `feat/vantaris-tower`)
+
+Source: the master prompt « TOWER · NYC SKYLINE » (pasted 4 Dec 2026), which wins over the older plans.
+The files `VANTARIS_PLAN_VALE.md`, `VANTARIS_EXEC_V4_MIDAS.md` and `VANTARIS_TOWER_TRANSFER.md` are not in the repo; this file and the prompt are the memory.
+Gate per step: lint, typecheck, build (check-palette before, check-dist after), then commit `feat(tower): …` and push.
+
+## §1 Audit on `main` (1b892db)
+
+Every brick is present:
+- `/app` (the Path, `src/screens/Path`) and `/start` (`src/screens/Start.tsx`, guest via `signInAnonymously`).
+- The 4 exercise formats: `src/exercise/engine/{McqCard,ValuationSlider,PairMatch,FormulaBuilder}.tsx`.
+- The 9 rituals in `src/rituals/`.
+- `ValeModel` (`src/vale/ValeModel.tsx`) and the desk outfits in `src/vale/outfits/{Analyst,Associate,VP,MD}.tsx`.
+- `src/vale/midas.ts` (`playMidas`, `applyMidas`), `SfxEngine` (`src/lib/sfx/engine.ts`), `src/lib/haptics.ts`.
+- `FIRST_DEAL` (`src/onboarding/firstDeal.ts`) and its card, `src/onboarding/FirstDealCard.tsx`.
+- `LiquidGlassFilter` (`src/components/glass/LiquidGlass.tsx`) and `.glass`.
+- Prices: the `public.plans` / `public.tiers` tables, read through `api.getPlans()` and `usePlans()`. Core ₹499, Pro ₹999, Elite ₹1,999, each with a yearly price.
+- `scripts/check-palette.mjs`, `scripts/check-dist.mjs` and `scripts/shots.mjs`.
+
+Baseline: gzip JS needed before the route renders (entry + route chunk + their static imports), `npm run build` on `main`:
+
+| Route | gzip |
+|---|---|
+| `/app` | 579.9 KB |
+| `/start` | 597.2 KB |
+| `/` (old landing) | 604.8 KB |
+
+The `three` chunk is already a static import of `/app` and `/start` (ValeMini, ValeSeat) on `main`; that is the baseline, not a regression.
+
+Token names in this repo: the prompt's `--ice` and `--peach` are `--prism-ice` and `--prism-peach`.
+
+## Décisions prises par défaut
+
+- The first deal on Floor 01 keeps the existing landing → `/start` handoff (graded on the page, closed on the server by `/start` for the real XP, `PENDING_KEY`). Signing in as a guest on the landing itself would make the router (`Gate`) leave `/` for `/start` mid-scroll, and changing the router's app logic is out of scope.
+
+## Défauts connus
+
+(none yet)
