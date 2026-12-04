@@ -72,3 +72,49 @@ export function buildCity(): Record<Family['id'], Float32Array> {
   }
   return out
 }
+
+/**
+ * The far bank, across the river (z 1.8–3.3 km): what the rooftop and the penthouse look out on. Behind the
+ * opening camera (z 1.6 km), so act 1 never sees it. Two families, flat roofs, 60–380 m (the city's own cap).
+ */
+export const BANK = [
+  { id: 'E', count: 420, h: [220, 380] as [number, number], w: [22, 36] as [number, number] },
+  { id: 'F', count: 1300, h: [60, 220] as [number, number], w: [20, 44] as [number, number] },
+] as const
+
+export function buildFarBank(): Float32Array[] {
+  const rand = mulberry32(2027)
+  const cos = Math.cos(ANGLE)
+  const sin = Math.sin(ANGLE)
+  const cells: { x: number; z: number; score: number }[] = []
+  const R = 4200
+  for (let u = -R; u <= R; u += PITCH) {
+    for (let w = -R; w <= R; w += PITCH) {
+      const x = u * cos - w * sin
+      const z = u * sin + w * cos
+      if (x < -2800 || x > 2800 || z < 1800 || z > 3300) continue
+      // a denser core straight across from the tower, thinning to the sides and inland
+      const score = Math.exp(-Math.abs(x) / 1400) * Math.exp(-(z - 1800) / 1600) + rand() * 0.45
+      cells.push({ x, z, score })
+    }
+  }
+  cells.sort((a, b) => b.score - a.score)
+  const m = new THREE.Matrix4()
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ANGLE)
+  const p = new THREE.Vector3()
+  const s = new THREE.Vector3()
+  let i = 0
+  return BANK.map((f) => {
+    const arr = new Float32Array(f.count * 16)
+    for (let n = 0; n < f.count; n++) {
+      const c = cells[i++ % cells.length]!
+      const h = f.h[0] + rand() * (f.h[1] - f.h[0])
+      const wx = Math.min(f.w[0] + rand() * (f.w[1] - f.w[0]), PITCH - 3)
+      const wz = Math.min(f.w[0] + rand() * (f.w[1] - f.w[0]), PITCH - 3)
+      p.set(c.x, 0, c.z)
+      s.set(wx, h, wz)
+      m.compose(p, q, s).toArray(arr, n * 16)
+    }
+    return arr
+  })
+}

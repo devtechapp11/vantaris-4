@@ -46,21 +46,33 @@ const BUILDING_VERT = /* glsl */ `
 #include <logdepthbuf_pars_vertex>
 out vec3 vLocal;     // position locale en mètres (base du bâtiment à y = 0)
 out vec3 vNormalObj;
+out vec3 vNormalW;
+out vec3 vWorld;
 out float vFogDepth;
+out float vHeight;
 flat out float vId;
 void main() {
   vec3 scale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
   vLocal = position * scale;
+  vHeight = scale.y;
   vNormalObj = normal;
+  vNormalW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
   vId = float(gl_InstanceID);
-  vec4 mvPosition = viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  vec4 mvPosition = viewMatrix * world;
   vFogDepth = -mvPosition.z;
   gl_Position = projectionMatrix * mvPosition;
   #include <logdepthbuf_vertex>
 }`
 
+/**
+ * Dark glass towers: the facade reflects the sky (Fresnel) and, at sunset, catches the sun on its west faces;
+ * thin mullion lines, darker spandrels at each floor, a lighter parapet at the roofline. Lit windows have depth
+ * (a ceiling-lit gradient inside each pane), cool white with ≤ 3 % peach, and pierce the fog more than the glass.
+ */
 const BUILDING_FRAG = /* glsl */ `
-uniform float uLit;        // part de fenêtres allumées (towerState.litWindows)
+uniform float uLit;
 uniform float uTime;
 uniform float uFogDensity;
 uniform vec3 uFogColor;
@@ -70,9 +82,17 @@ uniform vec3 uWindowWarm;
 uniform vec3 uFacade;
 uniform vec3 uGlass;
 uniform vec3 uRoof;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunAmt;
 in vec3 vLocal;
 in vec3 vNormalObj;
+in vec3 vNormalW;
+in vec3 vWorld;
 in float vFogDepth;
+in float vHeight;
 flat in float vId;
 #include <logdepthbuf_pars_fragment>
 
@@ -84,33 +104,73 @@ float hash13(vec3 p) {
 
 void main() {
   #include <logdepthbuf_fragment>
+  vec3 N = normalize(vNormalW);
+  vec3 V = normalize(cameraPosition - vWorld);
+  vec3 R = reflect(-V, N);
+  vec3 sky = mix(uSkyHorizon, uSkyZenith, smoothstep(0.0, 0.45, R.y));
+  float fres = 0.04 + 0.96 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
+  float fogF = clamp(1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth), 0.0, 1.0);
   vec3 col;
   if (abs(vNormalObj.y) > 0.5) {
-    col = uRoof; // toits plats uniquement
+    col = uRoof + sky * 0.05; // toits plats
+    gl_FragColor = vec4(mix(col, uFogColor, fogF), 1.0);
   } else {
     float along = abs(vNormalObj.x) > 0.5 ? vLocal.z : vLocal.x;
     vec2 cellSize = vec2(3.0, 4.0);                  // colonne 3 m, étage 4 m
     vec2 cell = floor(vec2(along, vLocal.y) / cellSize);
     vec2 f = fract(vec2(along, vLocal.y) / cellSize);
-    float pane = step(0.12, f.x) * step(f.x, 0.88) * step(0.18, f.y) * step(f.y, 0.82);
+    float mullion = 1.0 - step(0.06, f.x) * step(f.x, 0.94);
+    float spandrel = 1.0 - step(0.16, f.y);
+    float pane = (1.0 - mullion) * (1.0 - spandrel);
+    float parapet = step(vHeight - 1.4, vLocal.y);
     float face = abs(vNormalObj.x) > 0.5 ? sign(vNormalObj.x) : 2.0 * sign(vNormalObj.z);
     vec3 key = vec3(vId, cell.x + face * 97.0, cell.y);
     float h = hash13(key);
-    float flicker = 0.015 * sin(uTime * 0.2 + vId * 1.7);  // scintillement lent, nuit
-    float lit = step(h, uLit + flicker);
+    float flicker = 0.015 * sin(uTime * 0.2 + vId * 1.7);
+    float lit = step(h, uLit + flicker) * pane * (1.0 - parapet);
     float warm = step(hash13(key + 17.0), 0.03);          // ≤ 3 % de fenêtres pêche
     vec3 lightCol = mix(mix(uWindow1, uWindow2, hash13(key + 5.0)), uWindowWarm, warm);
-    float intensity = mix(0.6, 1.0, hash13(key + 9.0)) * 2.2; // > 1 : capté par le bloom sélectif
-    vec3 dark = mix(uGlass, uFacade, 0.35);
-    col = mix(uFacade, mix(dark, lightCol * intensity, lit), pane);
+    // depth: brighter under the ceiling, falling to the sill; some rooms dimmer (blinds, deep plans)
+    float depth = mix(0.55, 1.0, smoothstep(0.2, 0.95, f.y)) * mix(0.45, 1.0, hash13(key + 9.0));
+    vec3 glass = uGlass * 0.6 + sky * (fres * 0.85 + 0.05);
+    float glint = pow(max(dot(R, normalize(uSunDir)), 0.0), 90.0) * uSunAmt;
+    glass += uSunColor * glint * 0.6;
+    vec3 frame = mix(uFacade * 0.6, uFacade * 0.9 + sky * 0.06, parapet);
+    col = mix(glass, frame, max(max(mullion * 0.8, spandrel * 0.9), parapet));
+    vec3 win = lightCol * depth * 2.3;               // > 1 : le bloom les prend
+    vec3 near = mix(col, win, lit);
+    // far away a window is under a pixel: show the facade's average light instead of aliasing noise
+    // once a window cell shrinks under ~2 px it can only alias: fade to the facade's average light instead
+    vec2 px = fwidth(vec2(along, vLocal.y) / cellSize);
+    float far = smoothstep(0.25, 0.6, max(px.x, px.y));
+    vec3 avg = mix(col, mix(uWindow1, uWindow2, 0.5), uLit * 0.22 * (0.3 + 1.2 * hash13(vec3(vId, face, 3.0))));
+    col = mix(near, avg, far);
+    col = mix(col, uFogColor, fogF * mix(1.0, 0.45, lit * (1.0 - far)));
+    gl_FragColor = vec4(col, 1.0);
   }
-  float fogF = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
-  gl_FragColor = vec4(mix(col, uFogColor, clamp(fogF, 0.0, 1.0)), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`
 
-export function createBuildingMaterial(p: CityPalette) {
+export type SkyNow = { zenith: THREE.Color; horizon: THREE.Color; sunAmt: number }
+
+/** The sky's two key colours at a sky state (0 sunset → 1 blue hour → 2 night), for reflections. */
+export function skyAt(p: SkyPalette, s: number, out: SkyNow): SkyNow {
+  const warmHorizon = new THREE.Color().copy(p.sunsetMid).lerp(p.sunsetHorizon, 0.55)
+  if (s < 1) {
+    out.zenith.copy(p.sunsetZenith).lerp(p.blueZenith, s)
+    out.horizon.copy(warmHorizon).lerp(p.blueHorizon, s)
+  } else {
+    out.zenith.copy(p.blueZenith).lerp(p.nightZenith, s - 1)
+    out.horizon.copy(p.blueHorizon).lerp(p.nightHorizon, s - 1)
+  }
+  out.sunAmt = Math.max(0, 1 - s * 1.4)
+  return out
+}
+
+export const SUN_DIR = new THREE.Vector3(-1, -0.03, -0.35).normalize()
+
+export function createBuildingMaterial(p: CityPalette, sun: THREE.Color) {
   return new THREE.ShaderMaterial({
     vertexShader: BUILDING_VERT,
     fragmentShader: BUILDING_FRAG,
@@ -125,6 +185,11 @@ export function createBuildingMaterial(p: CityPalette) {
       uFacade: { value: p.facade },
       uGlass: { value: p.glass },
       uRoof: { value: p.roof },
+      uSkyZenith: { value: new THREE.Color() },
+      uSkyHorizon: { value: new THREE.Color() },
+      uSunDir: { value: new THREE.Vector3(-1, 0.05, -0.35).normalize() },
+      uSunColor: { value: sun },
+      uSunAmt: { value: 1 },
     },
   })
 }
@@ -191,8 +256,11 @@ void main() {
   vec3 d = normalize(vDir);
   float y = d.y;
   vec3 sunset = gradient3(uSunsetZenith, uSunsetMid, uSunsetHorizon, y);
-  float sunAmt = pow(max(dot(d, normalize(uSunDir)), 0.0), 18.0);
-  sunset += uSunsetGlow * sunAmt * 0.6 * (1.0 - smoothstep(0.0, 0.25, y));
+  float toSun = max(dot(d, normalize(uSunDir)), 0.0);
+  float low = 1.0 - smoothstep(0.0, 0.3, y);
+  // a wide copper-to-peach glow over the west, the warmest band hugging the horizon
+  sunset = mix(sunset, uSunsetHorizon, pow(toSun, 4.0) * low * 0.55);
+  sunset += uSunsetGlow * (pow(toSun, 14.0) * 0.7 + pow(toSun, 600.0) * 2.5) * low;
   vec3 blue = gradient3(uBlueZenith, uBlueMid, uBlueHorizon, y);
   vec3 night = mix(uNightHorizon, uNightZenith, smoothstep(0.0, 0.5, y));
   vec3 col = uSky < 1.0 ? mix(sunset, blue, uSky) : mix(blue, night, uSky - 1.0);
@@ -233,4 +301,103 @@ export function createSkyGeometry() {
 /** Boîte unité dont la base est à y = 0 : l'instanceMatrix porte (largeur, hauteur, profondeur). */
 export function createBuildingGeometry() {
   return new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
+}
+
+const WATER_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+out vec3 vWorld;
+out float vFogDepth;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  vec4 mv = viewMatrix * world;
+  vFogDepth = -mv.z;
+  gl_Position = projectionMatrix * mv;
+  #include <logdepthbuf_vertex>
+}`
+
+/**
+ * The river, analytic (no reflection pass): procedural ripples bend the view ray, which then reads the sky
+ * gradient, the tower (a ray–cylinder test: its dark glass and its lit crown), the city's lights as shimmering
+ * columns near the horizon, and the setting sun's glint.
+ */
+const WATER_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uLit;
+uniform float uFogDensity;
+uniform vec3 uFogColor;
+uniform vec3 uDeep;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uTowerGlass;
+uniform vec3 uWindow1;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunAmt;
+in vec3 vWorld;
+in float vFogDepth;
+#include <logdepthbuf_pars_fragment>
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  #include <logdepthbuf_fragment>
+  vec2 p = vWorld.xz;
+  float t = uTime;
+  vec2 g = vec2(
+    sin(p.x * 0.045 + t * 0.6) * 0.5 + sin(p.x * 0.11 - p.y * 0.07 + t * 1.1) * 0.3 + sin((p.x + p.y) * 0.23 + t * 1.7) * 0.15,
+    sin(p.y * 0.05 + t * 0.5) * 0.5 + sin(p.y * 0.13 + p.x * 0.05 - t * 0.9) * 0.3 + sin((p.y - p.x) * 0.27 + t * 1.5) * 0.15
+  );
+  float n2 = hash12(floor(p * 0.08)) - 0.5;
+  vec3 N = normalize(vec3(g.x * 0.014 + n2 * 0.006, 1.0, g.y * 0.02 + n2 * 0.008));
+  vec3 V = normalize(cameraPosition - vWorld);
+  vec3 R = reflect(-V, N);
+  float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
+  vec3 refl = mix(uSkyHorizon, uSkyZenith, smoothstep(0.0, 0.4, R.y));
+  // the tower: closest horizontal approach of the reflected ray to its axis
+  float s = -dot(vWorld.xz, R.xz) / max(dot(R.xz, R.xz), 1e-5);
+  if (s > 0.0) {
+    vec3 hp = vWorld + R * s;
+    if (length(hp.xz) < 24.0 && hp.y < 600.0 && hp.y > 0.0) {
+      refl = uTowerGlass * 0.5 + refl * 0.08;
+      refl += uWindow1 * 1.6 * smoothstep(588.0, 594.0, hp.y) * (1.0 - smoothstep(597.0, 600.0, hp.y));
+    }
+  }
+  // the city's lights, smeared into vertical columns by the ripples, only near the horizon
+  float graze = 1.0 - smoothstep(0.0, 0.09, R.y);
+  float col = hash12(floor(vec2(p.x * 0.18 + g.x * 2.0, 0.0)));
+  float shimmer = step(0.6, col) * (0.5 + 0.5 * sin(p.y * 0.9 + t * 2.0 + col * 20.0));
+  refl += uWindow1 * shimmer * graze * uLit * 0.9;
+  refl += uSunColor * pow(max(dot(R, normalize(uSunDir)), 0.0), 220.0) * uSunAmt * 3.0;
+  vec3 c = mix(uDeep, refl, fres);
+  float fogF = clamp(1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth), 0.0, 1.0);
+  gl_FragColor = vec4(mix(c, uFogColor, fogF * 0.85), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`
+
+export function createWaterMaterial(deep: THREE.Color, towerGlass: THREE.Color, window1: THREE.Color, sun: THREE.Color) {
+  return new THREE.ShaderMaterial({
+    vertexShader: WATER_VERT,
+    fragmentShader: WATER_FRAG,
+    uniforms: {
+      uTime: { value: 0 },
+      uLit: { value: 0.2 },
+      uFogDensity: { value: 0.00045 },
+      uFogColor: { value: new THREE.Color() },
+      uDeep: { value: deep },
+      uSkyZenith: { value: new THREE.Color() },
+      uSkyHorizon: { value: new THREE.Color() },
+      uTowerGlass: { value: towerGlass },
+      uWindow1: { value: window1 },
+      uSunDir: { value: new THREE.Vector3(-1, 0.04, -0.35).normalize() },
+      uSunColor: { value: sun },
+      uSunAmt: { value: 1 },
+    },
+  })
 }

@@ -36,20 +36,16 @@ const DEV_JUMP = import.meta.env.VITE_DEV_ROUTES === '1'
 
 type ActUi = { caption: ReactNode; prompt: string; floor: Floor | null }
 const ACT_UI: Record<ActId, ActUi> = {
-  skyline: { caption: 'VANTARIS TOWER // ACT 01 · THE SKYLINE', prompt: 'SCROLL TO ENTER', floor: null },
-  reveal: { caption: 'VANTARIS TOWER // ACT 01 · THE SKYLINE', prompt: 'SCROLL TO ENTER', floor: null },
-  dive: {
-    caption: <>ACT 02 · DESCENT // TARGET LOCKED: VANTARIS TOWER // CRASH ZOOM 50MM <ArrowIcon size={11} className="tw-inline-icon" /> 85MM</>,
-    prompt: 'SCROLL TO DESCEND',
-    floor: null,
-  },
-  rooftop: { caption: 'ACT 03 · THE ROOFTOP // ANALYST TO MANAGING DIRECTOR', prompt: 'SCROLL TO BEGIN', floor: 'PH' },
-  analyst: { caption: 'ACT 04 · FLOOR 01 // ANALYST LEVEL // PATH TRAINING', prompt: 'SCROLL TO ADVANCE', floor: '01' },
-  associate: { caption: 'ACT 05 · FLOOR 02 // ASSOCIATE LEVEL // BLITZ SPEEDRUN', prompt: 'SCROLL TO ADVANCE', floor: '02' },
-  vp: { caption: 'ACT 06 · FLOOR 03 // VICE PRESIDENT LEVEL // VAULT & RANK', prompt: 'SCROLL TO ADVANCE', floor: '03' },
-  penthouse: { caption: 'ACT 07 · PENTHOUSE // MANAGING DIRECTOR // PLANS', prompt: 'PENTHOUSE', floor: 'PH' },
+  skyline: { caption: '40.7128° N · VANTARIS TOWER · SUNSET', prompt: 'SCROLL TO ASCEND', floor: null },
+  reveal: { caption: 'ELEVATION 180M · VANTARIS TOWER', prompt: 'SCROLL TO ASCEND', floor: null },
+  dive: { caption: 'APPROACHING TOWER · 600M', prompt: 'SCROLL TO ASCEND', floor: null },
+  rooftop: { caption: 'ROOFTOP DECK · ELEVATION 570M', prompt: 'SCROLL TO DESCEND', floor: 'MD' },
+  analyst: { caption: 'FLOOR 01 · ANALYST', prompt: 'SCROLL TO RISE', floor: '01' },
+  associate: { caption: 'FLOOR 02 · ASSOCIATE', prompt: 'SCROLL TO RISE', floor: '02' },
+  vp: { caption: 'FLOOR 03 · VICE PRESIDENT', prompt: 'SCROLL TO RISE', floor: '03' },
+  penthouse: { caption: 'SUMMIT PENTHOUSE · MANAGING DIRECTOR', prompt: 'SUMMIT', floor: 'MD' },
 }
-const FLOORS: Floor[] = ['01', '02', '03', 'PH']
+const FLOORS: Floor[] = ['01', '02', '03', 'MD']
 /** Width is rank (titles of 40 px and more only). */
 const RANK = {
   analyst: { stretch: '62%', weight: 520, track: '0.005em' },
@@ -60,10 +56,10 @@ const RANK = {
 type Rank = keyof typeof RANK
 const rankStyle = (r: Rank) => ({ fontStretch: RANK[r].stretch, fontWeight: RANK[r].weight, letterSpacing: RANK[r].track })
 
-/** Which act's DOM is on screen at t: the manifesto shows from t ≥ 0.04 and leaves between 0.10 and 0.12. */
+/** Which act's DOM is on screen at t: nothing over the opening shot, the manifesto from 6 % to the crash zoom at 10 %. */
 function panelAt(t: number): ActId | null {
-  if (t < 0.04) return null
-  if (t < 0.11) return 'reveal'
+  if (t < 0.06) return null
+  if (t < 0.1) return 'reveal' // leaves as the crash zoom starts (CRASH_AT)
   if (t < 0.12) return null
   let cur: ActId = 'dive'
   for (const a of ACTS) if (t >= a.at - 0.001) cur = a.id
@@ -285,7 +281,7 @@ function NavPill({ nav, act }: { nav: Nav; act: ActId }) {
       <Link to="/" className="tw-nav-brand" aria-label={`${BRAND.name}, home`}>
         <Logo size={20} />
       </Link>
-      {inside && floor && <span className="tw-nav-floor" aria-hidden="true">{floor === 'PH' ? 'PH' : `FLOOR ${floor}`} / 04</span>}
+      {inside && floor && <span className="tw-nav-floor" aria-hidden="true">{floor === 'MD' ? 'ROOFTOP · MD' : `FLOOR ${floor}`}</span>}
       <nav className="tw-nav-links" aria-label="The tower">
         <button type="button" onClick={() => nav.go('analyst')}>Path</button>
         <button type="button" onClick={() => nav.go('associate')}>Blitz</button>

@@ -1,16 +1,15 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Environment, Lightformer, MeshReflectorMaterial, PerformanceMonitor } from '@react-three/drei'
-import { Bloom, EffectComposer, Noise, ToneMapping, Vignette } from '@react-three/postprocessing'
+import { Environment, Lightformer } from '@react-three/drei'
+import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
-import { preloadOutfits } from '../vale/outfits/outfitRegistry'
 import {
-  createBuildingGeometry, createBuildingMaterial, createSkyGeometry, createSkyMaterial,
-  readCityPalette, readSkyPalette, readSunColor, readTokenColor,
+  createBuildingGeometry, createBuildingMaterial, createSkyGeometry, createSkyMaterial, createWaterMaterial,
+  readCityPalette, readSkyPalette, readSunColor, readTokenColor, skyAt, type SkyNow,
 } from './cityMaterials'
-import { buildCity, FAMILIES } from './cityLayout'
-import { cabinY, rooftopShake, ROOF_CUT_AT, sampleCamera, type CameraSample } from './towerCamera'
+import { BANK, buildCity, buildFarBank, FAMILIES } from './cityLayout'
+import { cabinY, PENT_CUT_AT, rooftopShake, ROOF_CUT_AT, sampleCamera, type CameraSample } from './towerCamera'
 import { CRASH_AT, towerState } from './towerTimeline'
 import { cutBus, towerLive } from './towerLive'
 import TowerModel, { Near } from './TowerModel'
@@ -65,7 +64,8 @@ function CameraDriver({ reduced }: { reduced: boolean }) {
     towerLive.cabinY = y
     towerLive.camY = cam.position.y
     const l = last.current
-    if (l.t >= 0 && (l.t < ROOF_CUT_AT) !== (t < ROOF_CUT_AT)) cutBus.emit()
+    const crossed = (at: number) => (l.t < at) !== (t < at)
+    if (l.t >= 0 && (crossed(ROOF_CUT_AT) || crossed(PENT_CUT_AT))) cutBus.emit()
     l.t = t
   })
   return null
@@ -87,18 +87,31 @@ function Sky() {
   return <mesh ref={dome} name="sky" geometry={geo} material={mat} renderOrder={-1} frustumCulled={false} />
 }
 
+/** The sky's reflection colours right now, shared by the city and the river (one computation per frame). */
+const skyNow: SkyNow = { zenith: new THREE.Color(), horizon: new THREE.Color(), sunAmt: 1 }
+function SkyNowDriver() {
+  const palette = useMemo(readSkyPalette, [])
+  useFrame(() => {
+    skyAt(palette, towerState.sky, skyNow)
+  }, -3)
+  return null
+}
+
 function City() {
   const palette = useMemo(readCityPalette, [])
-  const mat = useMemo(() => createBuildingMaterial(palette), [palette])
+  const mat = useMemo(() => createBuildingMaterial(palette, readSunColor()), [palette])
   const geo = useMemo(createBuildingGeometry, [])
-  const layout = useMemo(buildCity, [])
+  const layout = useMemo(() => {
+    const city = buildCity()
+    return [...FAMILIES.map((f) => ({ key: f.id, matrices: city[f.id], count: f.count })), ...buildFarBank().map((m, k) => ({ key: BANK[k]!.id, matrices: m, count: BANK[k]!.count }))]
+  }, [])
   const fog = useFogColors()
   const refs = useRef<(THREE.InstancedMesh | null)[]>([])
   useLayoutEffect(() => {
-    FAMILIES.forEach((f, i) => {
+    layout.forEach((f, i) => {
       const m = refs.current[i]
       if (!m) return
-      m.instanceMatrix.array.set(layout[f.id])
+      m.instanceMatrix.array.set(f.matrices)
       m.instanceMatrix.needsUpdate = true
       m.computeBoundingSphere()
     })
@@ -112,38 +125,49 @@ function City() {
     u.uLit!.value = towerState.litWindows
     u.uTime!.value = state.clock.elapsedTime
     mix3(u.uFogColor!.value as THREE.Color, fog, towerState.sky)
+    ;(u.uSkyZenith!.value as THREE.Color).copy(skyNow.zenith)
+    ;(u.uSkyHorizon!.value as THREE.Color).copy(skyNow.horizon)
+    u.uSunAmt!.value = skyNow.sunAmt
   })
   return (
     <group>
-      {FAMILIES.map((f, i) => (
-        <instancedMesh key={f.id} ref={(m) => { refs.current[i] = m }} args={[geo, mat, f.count]} />
+      {layout.map((f, i) => (
+        <instancedMesh key={f.key} ref={(m) => { refs.current[i] = m }} args={[geo, mat, f.count]} />
       ))}
     </group>
   )
 }
 
-function Ground({ reflector, env }: { reflector: boolean; env: THREE.Texture }) {
-  const c = useMemo(() => ({ ground: readTokenColor('--void-2'), river: readTokenColor('--void-2') }), [])
+/** Ground both sides of the river, and the river itself: an analytic water shader (no reflection pass). */
+function Ground() {
+  const ground = useMemo(() => readTokenColor('--void-2'), [])
+  const water = useMemo(
+    () => createWaterMaterial(readTokenColor('--void'), readTokenColor('--glass-tower'), readTokenColor('--window-1'), readSunColor()),
+    [],
+  )
+  const fog = useFogColors()
+  useEffect(() => () => water.dispose(), [water])
+  useFrame((state) => {
+    const u = water.uniforms
+    u.uTime!.value = state.clock.elapsedTime
+    u.uLit!.value = towerState.litWindows
+    mix3(u.uFogColor!.value as THREE.Color, fog, towerState.sky)
+    ;(u.uSkyZenith!.value as THREE.Color).copy(skyNow.zenith)
+    ;(u.uSkyHorizon!.value as THREE.Color).copy(skyNow.horizon)
+    u.uSunAmt!.value = skyNow.sunAmt
+  })
   return (
     <group>
       <mesh rotation-x={-Math.PI / 2} position={[0, -0.05, -550]}>
         <planeGeometry args={[3400, 2300]} />
-        <meshStandardMaterial color={c.ground} roughness={0.95} />
+        <meshStandardMaterial color={ground} roughness={0.95} />
       </mesh>
-      <mesh rotation-x={-Math.PI / 2} position={[0, -0.05, 1700]}>
-        <planeGeometry args={[3400, 600]} />
-        <meshStandardMaterial color={c.ground} roughness={0.95} />
+      <mesh rotation-x={-Math.PI / 2} position={[0, -0.05, 2600]}>
+        <planeGeometry args={[7000, 2400]} />
+        <meshStandardMaterial color={ground} roughness={0.95} />
       </mesh>
-      <mesh rotation-x={-Math.PI / 2} position={[0, 0, 1000]} name="river">
-        <planeGeometry args={[3000, 800]} />
-        {reflector ? (
-          <MeshReflectorMaterial
-            resolution={512} mixBlur={1} mixStrength={1.2} blur={[300, 80]}
-            roughness={0.85} metalness={0.4} mirror={0.6} color={c.river}
-          />
-        ) : (
-          <meshStandardMaterial color={c.river} roughness={0.35} metalness={0.6} envMap={env} />
-        )}
+      <mesh rotation-x={-Math.PI / 2} position={[0, 0, 1000]} material={water}>
+        <planeGeometry args={[7000, 800]} />
       </mesh>
     </group>
   )
@@ -200,38 +224,39 @@ function ValeLight() {
 }
 
 /**
- * The tower's reflections: a 256 px cube camera, frozen. Rendered three times at most — sunset on load,
- * blue hour from t ≥ 0.20, night from t ≥ 0.36 (and again only if the visitor scrolls back across).
+ * The tower's reflections: a 128 px cube of the sky dome alone (one mesh, not the city), re-rendered only when
+ * the sky has moved on by a step. Cheap enough to never show in a frame, unlike a cube of the whole scene.
  */
-function ReflectedTower({ lowPower, reduced, rt }: { lowPower: boolean; reduced: boolean; rt: THREE.WebGLCubeRenderTarget }) {
-  const { gl, scene } = useThree()
-  const cube = useMemo(() => {
-    const c = new THREE.CubeCamera(1, 6000, rt)
-    c.position.set(0, 300, 0)
-    return c
+function TowerWithSky({ reduced, lowPower }: { reduced: boolean; lowPower: boolean }) {
+  const { gl } = useThree()
+  const rt = useMemo(() => new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType }), [])
+  const env = useMemo(() => {
+    const scene = new THREE.Scene()
+    const mat = createSkyMaterial(readSkyPalette())
+    scene.add(new THREE.Mesh(createSkyGeometry(), mat))
+    return { scene, mat, cube: new THREE.CubeCamera(1, 6000, rt) }
   }, [rt])
-  const stage = useRef(-1)
-  const hide = useRef<THREE.Group>(null)
+  const last = useRef(-1)
+  useEffect(() => () => {
+    env.mat.dispose()
+    try {
+      rt.dispose()
+    } catch {
+      /* the Canvas may have torn the renderer down first */
+    }
+  }, [env, rt])
   useFrame(() => {
-    const t = towerState.t
-    const s = t >= 0.36 ? 2 : t >= 0.2 ? 1 : 0
-    if (s === stage.current) return
-    stage.current = s
-    const river = scene.getObjectByName('river')
-    const sky = scene.getObjectByName('sky')
-    const skyAt = sky?.position.clone()
-    if (hide.current) hide.current.visible = false
-    if (river) river.visible = false
-    sky?.position.copy(cube.position) // the dome must surround the cube camera too
-    cube.update(gl, scene)
-    if (sky && skyAt) sky.position.copy(skyAt)
-    if (hide.current) hide.current.visible = true
-    if (river) river.visible = true
+    const s = Math.round(towerState.sky * 4) / 4
+    if (s === last.current) return
+    last.current = s
+    env.mat.uniforms.uSky!.value = s
+    env.cube.update(gl, env.scene)
+    rt.texture.needsPMREMUpdate = true
   })
   return (
-    <group ref={hide}>
+    <group>
       <TowerModel envMap={rt.texture} lowPower={lowPower} />
-      <Near><TowerVales reduced={reduced} lowPower={lowPower} /></Near>
+      <Near><TowerVales reduced={reduced} /></Near>
     </group>
   )
 }
@@ -240,23 +265,16 @@ function ReflectedTower({ lowPower, reduced, rt }: { lowPower: boolean; reduced:
 function Ready({ onReady, capture }: { onReady: () => void; capture: boolean }) {
   const { gl, scene, camera } = useThree()
   const frames = useRef(-1)
-  // A still must show the desk outfits, which load lazily: capture waits for them, then a few more frames.
-  const settle = capture ? 12 : 3
+  // Compile every program during the preloader, so the first scroll never waits on a shader.
+  const settle = capture ? 8 : 3
   useEffect(() => {
-    let gone = false
-    void (capture ? preloadOutfits() : Promise.resolve()).then(() => {
-      if (gone) return
-      try {
-        gl.compile(scene, camera)
-      } catch {
-        /* best effort: the first frames compile what is left */
-      }
-      frames.current = 0
-    })
-    return () => {
-      gone = true
+    try {
+      gl.compile(scene, camera)
+    } catch {
+      /* best effort: the first frames compile what is left */
     }
-  }, [gl, scene, camera, capture])
+    frames.current = 0
+  }, [gl, scene, camera])
   useFrame(() => {
     if (frames.current < 0 || frames.current > settle) return
     frames.current += 1
@@ -324,66 +342,78 @@ function Stats({ onStats }: { onStats: NonNullable<Props['onStats']> }) {
 }
 
 /**
- * The landing's one canvas: sky, procedural city, river, the Vantaris Tower, the four Vales, the
- * frozen cube reflections and the post-processing. Degrades in order: bloom → reflector → DPR 1 → posters.
+ * Frame-rate guard (live mode only): a second at < 40 fps three times running steps down (bloom off, then DPR 1);
+ * at the floor, five seconds running under 20 fps hand over to the posters. Ignores the first seconds and hidden tabs.
+ */
+function FpsGuard({ onLevel, onPoster }: { onLevel: (l: number) => void; onPoster?: () => void }) {
+  const st = useRef({ frames: 0, since: 0, slow: 0, crawl: 0, level: 0, warm: 3 })
+  useFrame((state) => {
+    const s = st.current
+    const now = state.clock.elapsedTime
+    if (s.since === 0) s.since = now
+    s.frames += 1
+    const span = now - s.since
+    if (span < 1) return
+    const fps = s.frames / span
+    s.frames = 0
+    s.since = now
+    if (span > 1.5 || s.warm > 0) { // a stall (tab switch, GC) or the warm-up: not a measure
+      s.warm = Math.max(0, s.warm - 1)
+      return
+    }
+    s.slow = fps < 40 ? s.slow + 1 : 0
+    s.crawl = fps < 20 ? s.crawl + 1 : 0
+    if (s.level < 2 && s.slow >= 3) {
+      s.level += 1
+      s.slow = 0
+      s.warm = 2
+      onLevel(s.level)
+    } else if (s.level >= 2 && s.crawl >= 5) {
+      s.crawl = 0
+      onPoster?.()
+    }
+  })
+  return null
+}
+
+/**
+ * The landing's one canvas: sky, procedural city and far bank, the analytic river, the Vantaris Tower, the
+ * Vales and one light bloom. Degrades in order: bloom → DPR 1 → posters (only under 20 fps, sustained).
  */
 export default function TowerScene({ mode, monitor = true, lowPower, reduced, onReady, onPoster, onStats }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const active = useActive(wrap)
   const capture = mode === 'capture'
   const [level, setLevel] = useState(0)
-  const floorHits = useRef(0)
-  const dprMax = lowPower ? 1.25 : Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 1.75)
-  const dpr = level >= 3 ? 1 : dprMax
+  const dprMax = lowPower ? 1.25 : Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 1.5)
+  const dpr = level >= 2 ? 1 : dprMax
   const bloom = level < 1
-  const reflector = !lowPower && level < 2
-  const rt = useMemo(() => new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), [])
-  // The Canvas may already have disposed the renderer (and with it this target's GL state) when this runs:
-  // three then throws from its dispose listener. The context is gone either way, so nothing leaks.
-  useEffect(() => () => {
-    try {
-      rt.dispose()
-    } catch {
-      /* renderer already torn down */
-    }
-  }, [rt])
-  const levelRef = useRef(0)
-  // onPoster switches the whole page: it must run from the monitor's callback, never inside a state updater.
-  const decline = () => {
-    if (levelRef.current >= 3) {
-      floorHits.current += 1
-      if (floorHits.current >= 2) onPoster?.()
-      return
-    }
-    levelRef.current += 1
-    setLevel(levelRef.current)
-  }
   return (
     <div ref={wrap} className="tw-canvas" aria-hidden="true">
       <Canvas
         dpr={dpr}
         frameloop={active || capture ? 'always' : 'never'}
-        gl={{ antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance', preserveDrawingBuffer: capture }}
+        gl={{ antialias: !bloom, logarithmicDepthBuffer: true, powerPreference: 'high-performance', preserveDrawingBuffer: capture }}
         camera={{ fov: 54, near: 0.5, far: 6000, position: [0, 180, 1600] }}
         onCreated={({ gl }) => {
           gl.toneMapping = THREE.ACESFilmicToneMapping
           gl.outputColorSpace = THREE.SRGBColorSpace
         }}
       >
-        {mode === 'live' && monitor && <PerformanceMonitor onDecline={decline} flipflops={6} />}
+        {mode === 'live' && monitor && <FpsGuard onLevel={setLevel} onPoster={onPoster} />}
+        <SkyNowDriver />
         <CameraDriver reduced={reduced || capture} />
         <Sky />
         <City />
-        <Ground reflector={reflector} env={rt.texture} />
+        <Ground />
         <Lights />
         <Suspense fallback={null}>
           <ValeLight />
-          <ReflectedTower lowPower={lowPower} reduced={reduced || capture} rt={rt} />
+          <TowerWithSky reduced={reduced || capture} lowPower={lowPower} />
           {bloom && (
+            // one light bloom; the tone mapping merges into the same pass (without it the composer's output is linear)
             <EffectComposer multisampling={lowPower ? 0 : 4}>
-              <Bloom luminanceThreshold={1} intensity={0.9} mipmapBlur radius={0.6} />
-              <Noise opacity={0.035} />
-              <Vignette darkness={0.25} />
+              <Bloom luminanceThreshold={1.1} intensity={0.85} mipmapBlur radius={0.6} />
               <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
             </EffectComposer>
           )}
