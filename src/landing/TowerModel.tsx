@@ -24,7 +24,7 @@ const ROOM = { halfWidth: 15, height: 4, depth: 10 }
 export const RAIL = { x: 12, z: 26.6 }
 const CABIN = { x: 12, z: 28.1, w: 3, h: 3.2, d: 3 }
 export const TOWER_MODELS = ['/models/vantaris-tower.glb', '/models/elevator-cabin.glb']
-export const preloadTower = () => TOWER_MODELS.forEach((u) => useGLTF.preload(u))
+export const preloadTower = () => TOWER_MODELS.forEach((u) => useGLTF.preload(u, false, false))
 
 type Mats = ReturnType<typeof useTowerMaterials>
 
@@ -312,7 +312,7 @@ function Crown({ m }: { m: Mats }) {
  * Node matrices are kept, since the quantised meshes carry their scale and offset there.
  */
 function ModelParts({ url, materials }: { url: string; materials: Record<string, THREE.Material> }) {
-  const { scene } = useGLTF(url)
+  const { scene } = useGLTF(url, false, false)
   const parts = useMemo(() => {
     const out: { name: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = []
     scene.updateMatrixWorld(true)

@@ -11,13 +11,16 @@ import { towerState } from './towerTimeline'
  *
  * Each GLB holds one mesh per material, named after it; the materials are rebuilt here from tokens.css so
  * the palette has one source. Nodes keep their matrices: quantised meshes carry their scale and offset there.
+ *
+ * `useGLTF(url, false, false)`: no Draco, no Meshopt. drei enables both by default, and the Meshopt decoder
+ * instantiates WASM on load, which the production CSP (no 'wasm-unsafe-eval') refuses with a page error.
  */
 export type Desk = 'analyst' | 'associate' | 'vp' | 'md'
 export type Pose = 'stand' | 'rooftop' | 'penthouse'
 
 const url = (desk: Desk, pose: Pose) => `/models/${desk === 'md' ? `vale-md-${pose === 'rooftop' ? 'rooftop' : 'penthouse'}` : `vale-${desk}`}.glb`
 export const VALE_MODELS = (['analyst', 'associate', 'vp'] as const).map((d) => url(d, 'stand')).concat([url('md', 'rooftop'), url('md', 'penthouse')])
-export const preloadVales = () => VALE_MODELS.forEach((u) => useGLTF.preload(u))
+export const preloadVales = () => VALE_MODELS.forEach((u) => useGLTF.preload(u, false, false))
 
 const CLOTH: Record<Desk, { shirt: string; jacket: string; trousers: string }> = {
   analyst: { shirt: '--window-2', jacket: '--fabric-analyst', trousers: '--steel-800' },
@@ -67,7 +70,7 @@ const SWAY: Record<Desk, { every: number; amp: number; lerp: number }> = {
 }
 
 export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range = [0, 1.01], ...group }: Props) {
-  const { scene } = useGLTF(url(desk, pose))
+  const { scene } = useGLTF(url(desk, pose), false, false)
   const parts = useMemo(() => {
     const out: Part[] = []
     scene.updateMatrixWorld(true)
