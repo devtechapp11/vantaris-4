@@ -34,6 +34,9 @@ export const towerState = {
   crash: 0,           // 0 → 1 : crash zoom 50 → 85 mm, piloté au TEMPS (0,35 s), pas au scroll
 }
 
+// QA builds only (folded away in production): lets the scroll tests read the timeline.
+if (import.meta.env.DEV || import.meta.env.VITE_DEV_ROUTES === '1') (globalThis as { __towerState?: typeof towerState }).__towerState = towerState
+
 export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor: Floor | null) => void) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   const tl = gsap.timeline({ defaults: { ease: 'none' } })
@@ -55,7 +58,17 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
     scrub: reduced ? true : 1,
     snap: reduced
       ? undefined
-      : { snapTo: (v: number) => gsap.utils.snap(labelTimes, v), duration: 0.6, ease: 'power2.inOut', delay: 0.05 },
+      : {
+          // Only near a label: between two acts the reader stays where they stopped. The delay outlasts
+          // a trackpad's inertia, so a flick is never pulled back to the act it just left.
+          snapTo: (v: number) => {
+            const near = gsap.utils.snap(labelTimes, v)
+            return Math.abs(near - v) < 0.025 ? near : v
+          },
+          duration: { min: 0.2, max: 0.6 },
+          ease: 'power2.inOut',
+          delay: 0.35,
+        },
     onUpdate: () => {
       const past = towerState.t >= CRASH_AT
       if (past !== crashed) {
@@ -64,7 +77,9 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
           crash: past ? 1 : 0,
           duration: reduced ? 0 : 0.35,
           ease: past ? 'expo.in' : 'expo.out',
-          overwrite: true,
+          // 'auto', not true: true kills every tween of towerState, the scroll timeline's t/sky/windows
+          // included, and the tower froze at t ≈ 0.12 while the page kept scrolling.
+          overwrite: 'auto',
         })
       }
       let current: (typeof ACTS)[number] = ACTS[0]

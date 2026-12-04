@@ -147,7 +147,7 @@
 /* Floors: a glass card on the right, clear of the desk's Vale (left) — a bottom sheet on phones. */
 .tw-floor {
   position: absolute; right: 4vw; top: calc(env(safe-area-inset-top, 0px) + 84px); max-height: calc(100% - 148px - env(safe-area-inset-top, 0px));
-  width: min(460px, 92vw); box-sizing: border-box; padding: 22px; border-radius: 20px; overflow-y: auto; overscroll-behavior: contain;
+  width: min(460px, 92vw); box-sizing: border-box; padding: 22px; border-radius: 20px; overflow-y: auto; overscroll-behavior: auto;
 }
 .tw-floor-title {
   margin: 0; font-size: clamp(40px, 4vw, 56px); line-height: 0.95; text-transform: uppercase;
@@ -191,7 +191,7 @@
 /* Penthouse: the MD on the left (a lens shift in the scene), the offer on the right. */
 .tw-ph {
   position: absolute; left: 47vw; right: 3vw; top: calc(env(safe-area-inset-top, 0px) + 80px); bottom: 64px;
-  overflow-y: auto; overscroll-behavior: contain; padding: 4px 4px 24px;
+  overflow-y: auto; overscroll-behavior: auto; padding: 4px 4px 24px;
 }
 .tw-kicker { margin: 0 0 10px; color: var(--window-2); }
 .tw-ph-title { margin: 0 0 20px; font-size: clamp(40px, 3.6vw, 64px); line-height: 0.95; text-transform: uppercase; }

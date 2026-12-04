@@ -95,6 +95,8 @@ export default function TowerLanding() {
   const [osReduced] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
   const noGl2 = useNoGlass()
   const [degraded, setDegraded] = useState(false)
+  // A mid-scroll fall back to the posters keeps the reader on the act they were reading.
+  const [resumeAt, setResumeAt] = useState<ActId | null>(null)
   const poster = osReduced || Boolean(prefs.reduceMotion) || noGl2 || degraded
   const navigate = useNavigate()
   const { session } = useApp() as unknown as { session: unknown }
@@ -121,13 +123,19 @@ export default function TowerLanding() {
   const [played, setPlayed] = useState<Played>(null)
 
   return poster ? (
-    <PosterLanding enter={enter} played={played} setPlayed={setPlayed} />
+    <PosterLanding enter={enter} played={played} setPlayed={setPlayed} resumeAt={resumeAt} />
   ) : (
-    <LiveLanding enter={enter} played={played} setPlayed={setPlayed} onDegrade={() => setDegraded(true)} />
+    <LiveLanding enter={enter} played={played} setPlayed={setPlayed} onDegrade={() => {
+      setResumeAt(towerState.act === 'skyline' ? null : towerState.act)
+      setDegraded(true)
+    }} />
   )
 }
 
 type LandingProps = { enter: () => void; played: Played; setPlayed: (p: Played) => void }
+
+// QA builds only: ?perf=off keeps the live scene on a software renderer, which would always decline.
+const PERF_OFF = (import.meta.env.DEV || import.meta.env.VITE_DEV_ROUTES === '1') && typeof location !== 'undefined' && /[?&]perf=off\b/.test(location.search)
 
 function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { onDegrade: () => void }) {
   const root = useRef<HTMLDivElement>(null)
@@ -146,7 +154,8 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
   useEffect(() => {
     const el = root.current
     if (!el) return undefined
-    const lenis = new Lenis({ autoRaf: false, lerp: 0.09 })
+    // allowNestedScroll: a card that scrolls (a floor sheet, the plans) scrolls first, then the page takes over.
+    const lenis = new Lenis({ autoRaf: false, lerp: 0.09, allowNestedScroll: true })
     lenis.on('scroll', ScrollTrigger.update)
     const tick = (time: number) => lenis.raf(time * 1000)
     gsap.ticker.add(tick)
@@ -219,7 +228,10 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
       <TowerGlassFilter />
       <a href="#tw-plans" className="tw-skip" onClick={(e) => { e.preventDefault(); go('penthouse'); document.getElementById('tw-plans-title')?.focus() }}>Skip to plans</a>
       <Suspense fallback={null}>
-        <TowerScene mode="live" monitor={jump == null} lowPower={lowPower} reduced={false} onReady={() => setReady(true)} onPoster={onDegrade} />
+        <TowerScene mode="live" monitor={jump == null && !PERF_OFF} lowPower={lowPower} reduced={false} onReady={() => {
+          setReady(true)
+          ScrollTrigger.refresh() // the lazy scene and its fonts can move the layout the trigger measured
+        }} onPoster={onDegrade} />
       </Suspense>
       <div ref={cut} className="tw-cut" aria-hidden="true" />
       <div className={`tw-preloader ${ready ? 'is-gone' : ''}`} aria-hidden={ready}>
@@ -257,7 +269,7 @@ function TowerGlassFilter() {
 
 function Panel({ on, className = '', children }: { on: boolean; className?: string; children: ReactNode }) {
   return (
-    <section className={`tw-panel ${className} ${on ? 'is-on' : ''}`} aria-hidden={!on} inert={!on} data-lenis-prevent={on ? '' : undefined}>
+    <section className={`tw-panel ${className} ${on ? 'is-on' : ''}`} aria-hidden={!on} inert={!on}>
       {children}
     </section>
   )
@@ -709,9 +721,12 @@ const POSTER_ACTS: { id: ActId; img: number }[] = [
   { id: 'associate', img: 5 }, { id: 'vp', img: 6 }, { id: 'penthouse', img: 7 },
 ]
 
-function PosterLanding({ enter, played, setPlayed }: LandingProps) {
-  const [act, setAct] = useState<ActId>('reveal')
+function PosterLanding({ enter, played, setPlayed, resumeAt = null }: LandingProps & { resumeAt?: ActId | null }) {
+  const [act, setAct] = useState<ActId>(resumeAt ?? 'reveal')
   const refs = useRef<Partial<Record<ActId, HTMLElement | null>>>({})
+  useEffect(() => {
+    if (resumeAt) refs.current[resumeAt]?.scrollIntoView({ block: 'start' })
+  }, [resumeAt])
   useEffect(() => {
     const io = new IntersectionObserver((entries) => {
       entries.forEach((e) => e.isIntersecting && setAct((e.target as HTMLElement).dataset.act as ActId))

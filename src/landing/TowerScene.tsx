@@ -297,6 +297,14 @@ type Props = {
   onStats?: (s: { calls: number; triangles: number }) => void
 }
 
+/** QA builds only: counts rendered frames, so the scroll tests can tell a frozen canvas from a live one. */
+function FrameCount() {
+  useFrame(() => {
+    window.__towerFrames = (window.__towerFrames ?? 0) + 1
+  })
+  return null
+}
+
 function Stats({ onStats }: { onStats: NonNullable<Props['onStats']> }) {
   const { gl } = useThree()
   const n = useRef(0)
@@ -330,16 +338,25 @@ export default function TowerScene({ mode, monitor = true, lowPower, reduced, on
   const bloom = level < 1
   const reflector = !lowPower && level < 2
   const rt = useMemo(() => new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), [])
-  useEffect(() => () => rt.dispose(), [rt])
+  // The Canvas may already have disposed the renderer (and with it this target's GL state) when this runs:
+  // three then throws from its dispose listener. The context is gone either way, so nothing leaks.
+  useEffect(() => () => {
+    try {
+      rt.dispose()
+    } catch {
+      /* renderer already torn down */
+    }
+  }, [rt])
+  const levelRef = useRef(0)
+  // onPoster switches the whole page: it must run from the monitor's callback, never inside a state updater.
   const decline = () => {
-    setLevel((l) => {
-      if (l >= 3) {
-        floorHits.current += 1
-        if (floorHits.current >= 2) onPoster?.()
-        return l
-      }
-      return l + 1
-    })
+    if (levelRef.current >= 3) {
+      floorHits.current += 1
+      if (floorHits.current >= 2) onPoster?.()
+      return
+    }
+    levelRef.current += 1
+    setLevel(levelRef.current)
   }
   return (
     <div ref={wrap} className="tw-canvas" aria-hidden="true">
@@ -373,6 +390,7 @@ export default function TowerScene({ mode, monitor = true, lowPower, reduced, on
           <Ready onReady={() => onReady?.()} capture={capture} />
         </Suspense>
         {onStats && <Stats onStats={onStats} />}
+        {(import.meta.env.DEV || import.meta.env.VITE_DEV_ROUTES === '1') && <FrameCount />}
       </Canvas>
     </div>
   )

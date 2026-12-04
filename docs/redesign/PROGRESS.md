@@ -381,6 +381,22 @@ IBM Plex Mono 500/600 (`@fontsource`) is `--font-data` (and `--font-mono`) every
 
 `<meta name="vantaris-build" content="%VANTARIS_BUILD%">` in `index.html`. The `vantaris-build` plugin in `vite.config.js` fills it with `VERCEL_GIT_COMMIT_SHA`, or `git rev-parse HEAD` when that is unset.
 
+## Fix: scroll stopped after the crash zoom (4 Dec 2026)
+
+Reproduced in production with a real wheel scroll in Playwright. `scrollY` kept climbing, but `towerState.t` froze at 0.121, so the 3D and acts 3–7 stopped responding. On slower machines the page then crashed. Causes and fixes:
+- **The crash tween killed the timeline.** It used `overwrite: true`, which in GSAP kills every tween on `towerState`, including the scroll timeline's `t`, `sky` and `litWindows`. It now uses `'auto'`. The `?t=` QA jumps passed through `CRASH_AT` in a single update, which is why the bug never showed in captures.
+- **Falling back to the posters crashed the page.**
+  - PerformanceMonitor's decline called `onPoster` inside a state updater, which triggered React's "setState in render" warning. It is now called from the monitor's callback.
+  - The cube render target's `dispose()` threw once the Canvas had torn down the renderer, and the error boundary replaced the whole landing. The dispose is now guarded.
+  - The poster page now opens on the act the reader was on.
+- **Snap pulled readers back.** The snap had `delay: 0.05` and always went to the nearest label, so a trackpad's inertia was pulled back to the act just left. It now snaps only within 0.025 of a label, with a 0.35 s delay.
+- **Cards trapped wheel and touch input.** Active panels had `data-lenis-prevent`, and cards used `overscroll-behavior: contain`. Lenis now uses `allowNestedScroll`, and cards use `overscroll-behavior: auto`, so a scrolling card hands the gesture back to the page at its end.
+- **Layout measured too early.** `ScrollTrigger.refresh()` now runs once the lazy scene is ready.
+- Checked and unchanged: the canvas already runs `frameloop="always"` while visible; the scene is `position: fixed` over a 900 vh track (equivalent to sticky); no ancestor uses `overflow: hidden` (only `overflow-x: clip`); and the HUD layers already have `pointer-events: none`.
+- QA builds only (`DEV` or `VITE_DEV_ROUTES=1`; absent from the production bundle): `__towerState`, a `__towerFrames` counter and `?perf=off`.
+- Verified with a wheel scroll from 0 to 100 % at 1440 and 375, and touch swipes over a floor sheet: t reaches 1 through all 8 acts, the canvas keeps rendering, and there are no console errors.
+- Removed `src/content/landing.js`: nothing imported it. The only mention left is a console hint in `scripts/mascot.mjs`.
+
 ## Décisions prises par défaut
 
 - The first deal on Floor 01 keeps the existing landing → `/start` handoff (graded on the page, closed on the server by `/start` for the real XP, `PENDING_KEY`). Signing in as a guest on the landing itself would make the router (`Gate`) leave `/` for `/start` mid-scroll, and changing the router's app logic is out of scope.
