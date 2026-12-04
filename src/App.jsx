@@ -48,6 +48,11 @@ const NotFound = lazy(loaders.notFound);
 const DEV_PAGES = __DEV_PAGES__;
 const DevType = DEV_PAGES ? lazy(() => import('./dev/DevType')) : null;
 const DevVale = DEV_PAGES ? lazy(() => import('./dev/DevVale')) : null;
+// /dev/tower: the landing's scene at any t (captures, QA). Dev server and QA builds only: the condition is
+// static, so a production build drops the route and its chunk.
+const DevTower = import.meta.env.DEV || import.meta.env.VITE_DEV_ROUTES === '1' ? lazy(() => import('./landing/DevTower')) : null;
+// A tower capture keeps a single canvas in the page (the app's background field stays out).
+const TOWER_CAPTURE = (import.meta.env.DEV || import.meta.env.VITE_DEV_ROUTES === '1') && typeof location !== 'undefined' && location.pathname === '/dev/tower' && /[?&]capture=1/.test(location.search);
 
 // The preview build runs inside a sandboxed frame, so it keeps its route in memory.
 const Router = IS_DEMO ? MemoryRouter : BrowserRouter;
@@ -64,7 +69,7 @@ export default function App() {
       <MotionConfig reducedMotion={prefs.reduceMotion ? 'always' : 'user'}>
         <AppProvider>
           <LiquidGlassFilter />
-          <ObsidianField key={prefs.reduceMotion ? 'still' : 'live'} still={prefs.reduceMotion} />
+          {!TOWER_CAPTURE && <ObsidianField key={prefs.reduceMotion ? 'still' : 'live'} still={prefs.reduceMotion} />}
           {IS_DEMO && <div className="preview-band" role="note">Preview: nothing you enter leaves this page</div>}
           <Gate />
           <Paywall />
@@ -126,12 +131,13 @@ function Gate() {
   const loader = prerendered ? <HeroShell /> : <LogoLoader />;
   if (session === undefined) return loader;
 
-  if (DEV_PAGES && location.pathname.startsWith('/dev/')) {
+  if ((DEV_PAGES || DevTower) && location.pathname.startsWith('/dev/')) {
     return (
       <Suspense fallback={loader}>
         <Routes>
-          <Route path="/dev/type" element={<DevType />} />
-          <Route path="/dev/vale" element={<DevVale />} />
+          {DevTower && <Route path="/dev/tower" element={<DevTower />} />}
+          {DEV_PAGES && <Route path="/dev/type" element={<DevType />} />}
+          {DEV_PAGES && <Route path="/dev/vale" element={<DevVale />} />}
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>

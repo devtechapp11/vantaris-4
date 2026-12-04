@@ -75,7 +75,7 @@ export async function plaqueImage(desk: string, name: string): Promise<Blob | nu
   if ('letterSpacing' in g) (g as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px';
   g.fillStyle = '#E6E9EE';
   g.fillText(name, S / 2, y + h + 110);
-  g.font = '400 28px "Martian Mono Variable", ui-monospace, monospace';
+  g.font = '500 28px "IBM Plex Mono", ui-monospace, monospace';
   g.fillStyle = '#9AA3AE';
   if ('letterSpacing' in g) (g as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '8px';
   g.fillText('VANTARIS', S / 2, S - 120);

@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
 import { transform } from 'esbuild';
 
 // Vite 8 transforms app code with Oxc, so `esbuild.drop` alone misses the
@@ -17,9 +18,9 @@ function dropConsole() {
   };
 }
 
-// Preload the two font files every screen needs (Archivo, Martian Mono), so text paints in the right
+// Preload the two font files every screen needs (Archivo, IBM Plex Mono), so text paints in the right
 // face on first render (fontsource hashes the names, so this runs after bundling).
-const CRITICAL_FONTS = /(archivo-latin-wdth-normal|martian-mono-latin-wdth-normal)-[\w-]+\.woff2$/;
+const CRITICAL_FONTS = /(archivo-latin-wdth-normal|ibm-plex-mono-latin-(?:500|600)-normal)-[\w-]+\.woff2$/;
 function preloadFonts(base) {
   return {
     name: 'vantaris-preload-fonts',
@@ -46,6 +47,19 @@ function preloadFonts(base) {
   };
 }
 
+// Stamps the commit into <meta name="vantaris-build">, so a deploy can be checked against the merge SHA.
+function buildFingerprint() {
+  let sha = process.env.VERCEL_GIT_COMMIT_SHA;
+  if (!sha) {
+    try {
+      sha = execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    } catch {
+      sha = 'unknown';
+    }
+  }
+  return { name: 'vantaris-build', transformIndexHtml: (html) => html.replace('%VANTARIS_BUILD%', sha) };
+}
+
 // `vite build` → the real app (Supabase + Razorpay).
 // `vite build --mode demo` → a self-contained preview with a local backend.
 // The alias swaps the whole backend module, so the real build never contains
@@ -55,7 +69,7 @@ export default defineConfig(({ mode, command }) => {
   const base = process.env.QA_BASE ?? (mode === 'demo' ? './' : '/');
   const production = command === 'build' && mode === 'production';
   return {
-    plugins: [react(), preloadFonts(base), ...(production ? [dropConsole()] : [])],
+    plugins: [react(), buildFingerprint(), preloadFonts(base), ...(production ? [dropConsole()] : [])],
     base,
     // /dev/* sign-off pages: in dev, local builds and Vercel previews, never in
     // a Vercel production deployment (the routes and their chunks drop out).

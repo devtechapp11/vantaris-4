@@ -47,6 +47,8 @@ for (const file of files) {
   if (!/\.(js|mjs|css|html|json|txt|webmanifest|svg)$/.test(file)) continue;
   const text = readFileSync(file, 'utf8');
   for (const [re, what] of [...SECRET, ...FORBIDDEN]) if (re.test(text)) problems.push(`${rel}: ${what}`);
+  // The tower's dev route (/dev/tower) exists only in dev and QA builds.
+  if (/dev\/tower/.test(text)) problems.push(`${rel}: the /dev/tower route (dev-only) in the production build`);
   // The preview backend must never be bundled (public/boot.js only reads its key).
   if (rel.startsWith('assets/') && /vantaris-preview-v1/.test(text)) problems.push(`${rel}: the preview backend (demo build leaked into production)`);
   // JWTs are fine only when they are the public anon key.

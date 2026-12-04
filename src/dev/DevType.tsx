@@ -36,7 +36,7 @@ export default function DevType() {
       </section>
 
       <section className="devsec">
-        <p className="kicker">Martian Mono · tabular, slashed zero</p>
+        <p className="kicker">IBM Plex Mono · fixed-width figures</p>
         <p className="devtype-mono num">EV 8.0x × $50.0M = $400.0M · IRR 23.0% · 0 / 50 XP</p>
         {[75, 100, 112.5].map((w) => (
           <p key={w} className="devtype-mono num" style={{ fontStretch: `${w}%` }}>{w}% · 1,234,567.890 · 0O0O</p>
@@ -47,7 +47,7 @@ export default function DevType() {
         <p className="kicker">Reading</p>
         <h2 className="t-h2">Every case is a live deal.</h2>
         <p className="t-lead">A company, the numbers that matter and the one question a managing director would put to you. No flashcards.</p>
-        <p className="t-body">Body copy in Archivo at 100% width. Every figure switches to Martian Mono: <span className="fig-mono">$450M − $110M = $340M</span>.</p>
+        <p className="t-body">Body copy in Archivo at 100% width. Every figure switches to IBM Plex Mono: <span className="fig-mono">$450M − $110M = $340M</span>.</p>
       </section>
     </main>
   );

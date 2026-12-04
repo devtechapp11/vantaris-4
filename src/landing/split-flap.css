@@ -1,0 +1,10 @@
+.split-flap { font: 600 clamp(28px, 4vw, 44px)/1 var(--font-data); color: var(--window-1); }
+.split-flap__card {
+  display: inline-grid; place-items: center; min-width: 2.4em; padding: 0.25em 0.3em;
+  background: var(--graphite); border-radius: 6px; perspective: 400px;
+  animation: vt-flap 90ms ease-in;
+  background-image: linear-gradient(to bottom, transparent calc(50% - 0.5px), var(--void) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+}
+@keyframes vt-flap { from { transform: rotateX(-70deg); filter: brightness(0.6); } to { transform: none; filter: none; } }
+@media (prefers-reduced-motion: reduce) { .split-flap__card { animation: none; } }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

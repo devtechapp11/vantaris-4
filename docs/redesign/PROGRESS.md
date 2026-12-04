@@ -304,3 +304,90 @@ New sounds: `sfx.openingBell`, `sfx.ding`, `sfx.flap`. Shots: `design/qa/p10`.
   - a stale preview server still listens on port 4173 (stopping it was refused by the session's safety mode);
   - the QA server is on 4180.
 - The existing problem combo (`combo_multiplier`: ×5 from 10 in a row) differs from V4 lessons (×5 from 8). It was left unchanged.
+
+---
+
+# Vantaris Tower · NYC Skyline (branch `feat/vantaris-tower`)
+
+Source: the master prompt « TOWER · NYC SKYLINE » (pasted 4 Dec 2026), which wins over the older plans.
+The files `VANTARIS_PLAN_VALE.md`, `VANTARIS_EXEC_V4_MIDAS.md` and `VANTARIS_TOWER_TRANSFER.md` are not in the repo; this file and the prompt are the memory.
+Gate per step: lint, typecheck, build (check-palette before, check-dist after), then commit `feat(tower): …` and push.
+
+## §1 Audit on `main` (1b892db)
+
+Every brick is present:
+- `/app` (the Path, `src/screens/Path`) and `/start` (`src/screens/Start.tsx`, guest via `signInAnonymously`).
+- The 4 exercise formats: `src/exercise/engine/{McqCard,ValuationSlider,PairMatch,FormulaBuilder}.tsx`.
+- The 9 rituals in `src/rituals/`.
+- `ValeModel` (`src/vale/ValeModel.tsx`) and the desk outfits in `src/vale/outfits/{Analyst,Associate,VP,MD}.tsx`.
+- `src/vale/midas.ts` (`playMidas`, `applyMidas`), `SfxEngine` (`src/lib/sfx/engine.ts`), `src/lib/haptics.ts`.
+- `FIRST_DEAL` (`src/onboarding/firstDeal.ts`) and its card, `src/onboarding/FirstDealCard.tsx`.
+- `LiquidGlassFilter` (`src/components/glass/LiquidGlass.tsx`) and `.glass`.
+- Prices: the `public.plans` / `public.tiers` tables, read through `api.getPlans()` and `usePlans()`. Core ₹499, Pro ₹999, Elite ₹1,999, each with a yearly price.
+- `scripts/check-palette.mjs`, `scripts/check-dist.mjs` and `scripts/shots.mjs`.
+
+Baseline: gzip JS needed before the route renders (entry + route chunk + their static imports), `npm run build` on `main`:
+
+| Route | gzip |
+|---|---|
+| `/app` | 579.9 KB |
+| `/start` | 597.2 KB |
+| `/` (old landing) | 604.8 KB |
+
+The `three` chunk is already a static import of `/app` and `/start` (ValeMini, ValeSeat) on `main`; that is the baseline, not a regression.
+
+Token names in this repo: the prompt's `--ice` and `--peach` are `--prism-ice` and `--prism-peach`.
+
+## §2 Typography
+
+IBM Plex Mono 500/600 (`@fontsource`) is `--font-data` (and `--font-mono`) everywhere, including `/app` and `/start`; martian-mono is gone. Archivo Crown (`public/fonts/Archivo-Crown.ttf`, OFL) is loaded only by the 3D engraving. The tower tokens live in `tokens.css`; check-palette rejects them anywhere else.
+
+## §3–§6 Scene, camera, timeline, the 7 acts
+
+- `/` renders `src/landing/TowerLanding.tsx`. The 3D scene (`TowerScene`) is a lazy chunk: 51.5 KB gzip, not initial.
+- Tower: 600 m in three setbacks (50/48/46), crown 570–600 with a 16 m south portal, brushed band with the VANTARIS engraving, terrace with a glass railing, an elevator on its rail, and rooms at floors 150/300/450.
+- City: 4820 instances in 4 families (seed 2026, a 29° grid). The tallest family is capped near the tower so the 600 m reads first.
+- Lighting: a river reflector, a sky in 3 states that follows the camera, FogExp2 0.00045, and a frozen cube camera (3 renders) shared with the river fallback. Bloom, Noise, Vignette and ACES tone mapping.
+- Vales: four builds, wider shoulders as rank rises, and less movement as rank rises.
+- Camera follows A3; timeline follows A1, A2 and the act texts verbatim.
+- Initial gzip JS after this step: `/app` 577.8 KB, `/start` 595.1 KB, `/` 600.7 KB. That is −0.4 % on both app routes.
+- The production CSP has no `unsafe-eval`, so troika (drei `Text`) cannot rebuild its worker. The VANTARIS engraving is therefore a canvas texture drawn with Archivo Crown.
+- KF5 lenses: 50 / 35 / 28 mm, not 85 / 50 / 40. Vale is a chrome pebble about 1.7 m wide, and at 85 mm only his visor filled the frame.
+- The rooftop trio stands at ±4.5 m, not ±6: at ±6 the outer two leave the 100 mm frame at KF4. The MD moves to his x = 6 KF5 mark while the camera is down on the rail.
+- Act 7 framing: a lens shift (`setViewOffset`) puts the MD on the left of wide screens and high on portrait screens, where the floors also ride high. The KF5 position itself is unchanged.
+- The tower's liquid-glass filter is its own (`#vt-liquid-tower`, scale 18), so the app keeps its 38.
+- Each Vale wears its own desk outfit, in the outfit's existing colours. Postures come from body build and lean only: there are no hands or feet to pose. The shared `valeOutfit` store is left empty on the landing.
+- Mobile and low-power devices get a plain-glass elevator cabin instead of transmission. PerformanceMonitor degrades in order: bloom, then reflector, then DPR 1, then poster.
+- The second `<canvas>` on the page is the app-wide `MetalBurst` overlay. It is a 2D canvas, idle at rest, and fires when the first deal is answered correctly. It is not a second WebGL context.
+- The dev `?t=` jump (only when `VITE_DEV_ROUTES=1`) lands on the timeline's own label scroll position.
+
+## §9–§10 SEO, poster mode, stills, QA
+
+- Title « Vantaris — Don't study finance. Do finance. », the prompt's description, and OG and Twitter images at `/og/vantaris-tower.jpg`.
+- `scripts/capture-tower.mjs` follows A5. The canvas selector is scoped to `.tw-canvas`, and capture mode waits for the lazily loaded desk outfits before `__towerReady`.
+- The stills are committed in `public/tower/act-1..7.webp`, `public/video/vantaris-tower-poster.webp` and `public/og/vantaris-tower.jpg`.
+- QA: `design/qa/tower/` holds `/`, `/start` and `/app` (`shots.mjs`), plus the landing at the 8 `?t=` positions, at 375/768/1440 × no-preference, and the poster at reduce. No console errors and no horizontal overflow.
+- Draw calls (`renderer.info.render.calls` for the whole frame, composer passes included, on `/dev/tower`):
+
+| t | 0 | 0.06 | 0.12 | 0.24 | 0.36 | 0.52 | 0.68 | 0.84 |
+|---|---|---|---|---|---|---|---|---|
+| Desktop 1440 | 116 | 95 | 59 | 119 | 131 | 129 | 123 | 68 |
+| Phone 390 (low power) | 105 | 83 | 68 | 109 | 91 | 90 | 69 | 56 |
+
+  Triangles stay at or under 306 k. The fps numbers come from SwiftShader (software rendering, 1–12 fps), so they are not a hardware measurement.
+- To fit the budget (it was 523 at t = 0), the room furniture, the elevator and the Vales are hidden when the camera is more than 600 m from the tower axis (`Near`). That also keeps them out of the river's mirror pass. The room shells stay, because they close the facade's translucent panel.
+
+## §11 Build fingerprint
+
+`<meta name="vantaris-build" content="%VANTARIS_BUILD%">` in `index.html`. The `vantaris-build` plugin in `vite.config.js` fills it with `VERCEL_GIT_COMMIT_SHA`, or `git rev-parse HEAD` when that is unset.
+
+## Décisions prises par défaut
+
+- The first deal on Floor 01 keeps the existing landing → `/start` handoff (graded on the page, closed on the server by `/start` for the real XP, `PENDING_KEY`). Signing in as a guest on the landing itself would make the router (`Gate`) leave `/` for `/start` mid-scroll, and changing the router's app logic is out of scope.
+
+- The forbidden word appears only in the standard platform tags already on `main`: `apple-mobile-web-app-*` and `apple-touch-icon` in `index.html`. Those are browser API names, not copy, and removing them would break the iOS home-screen icon and title. No visible text contains it.
+- Two non-landing files changed, both for the mono font switch only (the one effect the prompt allows): the share plaque (`src/exercise/plaqueImage.ts`) and the field glyph atlas (`src/fx/field/glyphAtlas.ts`). Each now names IBM Plex Mono instead of Martian Mono.
+
+## Défauts connus
+
+(none yet)
