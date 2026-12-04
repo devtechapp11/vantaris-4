@@ -13,7 +13,7 @@ import { buildCity, FAMILIES } from './cityLayout'
 import { cabinY, rooftopShake, ROOF_CUT_AT, sampleCamera, type CameraSample } from './towerCamera'
 import { CRASH_AT, towerState } from './towerTimeline'
 import { cutBus, towerLive } from './towerLive'
-import TowerModel from './TowerModel'
+import TowerModel, { Near } from './TowerModel'
 import TowerVales from './TowerVales'
 
 export type SceneMode = 'live' | 'dev' | 'capture'
@@ -231,7 +231,7 @@ function ReflectedTower({ lowPower, reduced, rt }: { lowPower: boolean; reduced:
   return (
     <group ref={hide}>
       <TowerModel envMap={rt.texture} lowPower={lowPower} />
-      <TowerVales reduced={reduced} lowPower={lowPower} />
+      <Near><TowerVales reduced={reduced} lowPower={lowPower} /></Near>
     </group>
   )
 }
@@ -300,9 +300,18 @@ type Props = {
 function Stats({ onStats }: { onStats: NonNullable<Props['onStats']> }) {
   const { gl } = useThree()
   const n = useRef(0)
+  // The composer renders several passes per frame and each resets gl.info: count the whole frame
+  // (scene, reflector, cube, post) by resetting by hand, here, before the next frame renders.
+  useEffect(() => {
+    gl.info.autoReset = false
+    return () => {
+      gl.info.autoReset = true
+    }
+  }, [gl])
   useFrame(() => {
     if (++n.current % 20 === 0) onStats({ calls: gl.info.render.calls, triangles: gl.info.render.triangles })
-  })
+    gl.info.reset()
+  }, -1)
   return null
 }
 

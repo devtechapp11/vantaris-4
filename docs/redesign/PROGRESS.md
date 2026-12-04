@@ -361,6 +361,22 @@ IBM Plex Mono 500/600 (`@fontsource`) is `--font-data` (and `--font-mono`) every
 - The second `<canvas>` on the page is the app-wide `MetalBurst` overlay. It is a 2D canvas, idle at rest, and fires when the first deal is answered correctly. It is not a second WebGL context.
 - The dev `?t=` jump (only when `VITE_DEV_ROUTES=1`) lands on the timeline's own label scroll position.
 
+## §9–§10 SEO, poster mode, stills, QA
+
+- Title « Vantaris — Don't study finance. Do finance. », the prompt's description, and OG and Twitter images at `/og/vantaris-tower.jpg`.
+- `scripts/capture-tower.mjs` follows A5. The canvas selector is scoped to `.tw-canvas`, and capture mode waits for the lazily loaded desk outfits before `__towerReady`.
+- The stills are committed in `public/tower/act-1..7.webp`, `public/video/vantaris-tower-poster.webp` and `public/og/vantaris-tower.jpg`.
+- QA: `design/qa/tower/` holds `/`, `/start` and `/app` (`shots.mjs`), plus the landing at the 8 `?t=` positions, at 375/768/1440 × no-preference, and the poster at reduce. No console errors and no horizontal overflow.
+- Draw calls (`renderer.info.render.calls` for the whole frame, composer passes included, on `/dev/tower`):
+
+| t | 0 | 0.06 | 0.12 | 0.24 | 0.36 | 0.52 | 0.68 | 0.84 |
+|---|---|---|---|---|---|---|---|---|
+| Desktop 1440 | 116 | 95 | 59 | 119 | 131 | 129 | 123 | 68 |
+| Phone 390 (low power) | 105 | 83 | 68 | 109 | 91 | 90 | 69 | 56 |
+
+  Triangles stay at or under 306 k. The fps numbers come from SwiftShader (software rendering, 1–12 fps), so they are not a hardware measurement.
+- To fit the budget (it was 523 at t = 0), the room furniture, the elevator and the Vales are hidden when the camera is more than 600 m from the tower axis (`Near`). That also keeps them out of the river's mirror pass. The room shells stay, because they close the facade's translucent panel.
+
 ## Décisions prises par défaut
 
 - The first deal on Floor 01 keeps the existing landing → `/start` handoff (graded on the page, closed on the server by `/start` for the real XP, `PENDING_KEY`). Signing in as a guest on the landing itself would make the router (`Gate`) leave `/` for `/start` mid-scroll, and changing the router's app logic is out of scope.

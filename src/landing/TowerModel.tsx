@@ -1,4 +1,4 @@
-import { use, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { use, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { readTokenColor } from './cityMaterials'
@@ -111,14 +111,17 @@ function Room({ y, face, m }: { y: number; face: number; m: Mats }) {
       <mesh position={[0, y + h / 2, face - d]} material={m.room}><boxGeometry args={[hw * 2, h, 0.2]} /></mesh>
       <mesh position={[-hw, y + h / 2, zc]} material={m.room}><boxGeometry args={[0.2, h, d]} /></mesh>
       <mesh position={[hw, y + h / 2, zc]} material={m.room}><boxGeometry args={[0.2, h, d]} /></mesh>
-      <mesh position={[0, y + h - 0.05, zc]} material={m.ceiling}><boxGeometry args={[24, 0.05, 0.3]} /></mesh>
-      {desks.map((x) => (
-        <group key={x} position={[x, y, face - 6]}>
-          <mesh position={[0, 0.375, 0]} material={m.desk}><boxGeometry args={[3.2, 0.75, 1]} /></mesh>
-          <mesh position={[-0.7, 1.05, -0.2]} material={m.screen}><boxGeometry args={[1.1, 0.6, 0.04]} /></mesh>
-          <mesh position={[0.7, 1.05, -0.2]} material={m.screen}><boxGeometry args={[1.1, 0.6, 0.04]} /></mesh>
-        </group>
-      ))}
+      {/* the shell stays (it closes the facade's translucent panel); the furniture is near-only */}
+      <Near>
+        <mesh position={[0, y + h - 0.05, zc]} material={m.ceiling}><boxGeometry args={[24, 0.05, 0.3]} /></mesh>
+        {desks.map((x) => (
+          <group key={x} position={[x, y, face - 6]}>
+            <mesh position={[0, 0.375, 0]} material={m.desk}><boxGeometry args={[3.2, 0.75, 1]} /></mesh>
+            <mesh position={[-0.7, 1.05, -0.2]} material={m.screen}><boxGeometry args={[1.1, 0.6, 0.04]} /></mesh>
+            <mesh position={[0.7, 1.05, -0.2]} material={m.screen}><boxGeometry args={[1.1, 0.6, 0.04]} /></mesh>
+          </group>
+        ))}
+      </Near>
     </group>
   )
 }
@@ -268,6 +271,19 @@ function Elevator({ m }: { m: Mats }) {
   )
 }
 
+/**
+ * Detail too small to read from the skyline shots (room furniture, the elevator, the Vales): past 600 m from the
+ * tower it is hidden, which also keeps it out of the river's mirror pass. Keeps the desktop under 250 calls.
+ */
+export const NEAR_M = 600
+export function Near({ children }: { children: ReactNode }) {
+  const g = useRef<THREE.Group>(null)
+  useFrame(({ camera }) => {
+    if (g.current) g.current.visible = Math.hypot(camera.position.x, camera.position.z) < NEAR_M
+  }, -2)
+  return <group ref={g}>{children}</group>
+}
+
 export default function TowerModel({ envMap, lowPower }: { envMap: THREE.Texture | null; lowPower: boolean }) {
   const m = useTowerMaterials(envMap, lowPower)
   const mullions = useMemo(
@@ -291,7 +307,7 @@ export default function TowerModel({ envMap, lowPower }: { envMap: THREE.Texture
       })}
       <Instanced matrices={mullions} material={m.steel} />
       <Crown m={m} />
-      <Elevator m={m} />
+      <Near><Elevator m={m} /></Near>
     </group>
   )
 }
