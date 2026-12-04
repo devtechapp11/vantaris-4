@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-// Fonts are self-hosted (no third-party requests): Archivo and Martian Mono,
-// both with their width axis, imported by styles/typography.css. Only the
+// Fonts are self-hosted (no third-party requests): Archivo (width axis) and
+// IBM Plex Mono (500, 600), imported by styles/typography.css. Only the
 // subsets a page uses are downloaded (unicode-range); the latin files are
 // preloaded by vite.config.js.
 import './styles/tokens.css';

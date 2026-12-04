@@ -1,9 +1,11 @@
 /* Two families, two width axes. Archivo (62 → 125%) for every word: landing
-   titles in wide engraved capitals, like a bank card or a watch dial. Martian
-   Mono (75 → 112.5%) for figures, labels, tickets and the HUD, always with
-   tabular, slashed-zero figures. No serif anywhere. */
+   titles in wide engraved capitals, like a bank card or a watch dial. IBM Plex
+   Mono (500 and 600, fixed-width figures) for figures, labels, tickets and the
+   HUD. No serif anywhere. */
 @import '@fontsource-variable/archivo/wdth.css';
-@import '@fontsource-variable/martian-mono/wdth.css';
+/* Full files (latin + latin-ext): the rupee sign U+20B9 is only in latin-ext. */
+@import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource/ibm-plex-mono/600.css';
 
 .num, [data-num] { font-family: var(--font-mono); font-variant-numeric: tabular-nums slashed-zero; }
 

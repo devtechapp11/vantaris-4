@@ -20,14 +20,16 @@ const ALLOWED = [
   // pure black
   '000000',
 ];
+// Vantaris Tower (landing): sky, windows, cloth and ticket paper, declared in tokens.css only.
+const TOWER = ['0B1220', '0E1A2E', '233A5C', '1A2740', 'C9B8C4', 'E89A6B', 'E6EDF5', 'C9D6E3', '2A2E35', 'DCE3EA', '1B2433', '22262D', 'EDEBE6'];
 // Prism: edges and reflections only, and only declared in tokens.css.
 const PRISM = ['A8E6F0', 'C7BEFF', 'FFD8C7', 'D9F7E0'];
 const TOKENS = 'styles/tokens.css';
 const allowed = new Set(ALLOWED);
-const prism = new Set(PRISM);
+const prism = new Set([...PRISM, ...TOWER]);
 const triplet = (h) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).join(',');
 const rgbAllowed = new Set(ALLOWED.map(triplet));
-const rgbPrism = new Set(PRISM.map(triplet));
+const rgbPrism = new Set([...PRISM, ...TOWER].map(triplet));
 
 const HEX = /#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g;
 const RGB = /rgba?\(\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})/g;
@@ -74,6 +76,16 @@ for (const file of walk(ROOT)) {
   if (relative(ROOT, file).split('\\').join('/') === 'vale/midas.ts') continue;
   readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
     if (line.includes(GOLD)) problems.push(`${relative(process.cwd(), file)}:${i + 1}  gold outside src/vale/midas.ts`);
+  });
+}
+
+// The copper of the act 1 sunset stays in the sky: tokens.css and the city's materials only.
+const SUNSET_OK = new Set([TOKENS, 'landing/cityMaterials.ts']);
+for (const file of walk(ROOT)) {
+  const rel = relative(ROOT, file).split('\\').join('/');
+  if (SUNSET_OK.has(rel)) continue;
+  readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+    if (line.includes('--sunset-warm')) problems.push(`${relative(process.cwd(), file)}:${i + 1}  --sunset-warm outside tokens.css and landing/cityMaterials.ts`);
   });
 }
 

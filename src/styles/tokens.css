@@ -9,8 +9,8 @@
   « DO IT. » underline. Never a fill, never text, never a background, under 2%
   of a screen. Gain and loss only mark a right or wrong answer, next to an icon.
 
-  Type: Archivo (width 62 → 125%) for every word, Martian Mono (width 75 →
-  112.5%) with tabular, slashed-zero figures for every number. Width is rank.
+  Type: Archivo (width 62 → 125%) for every word, IBM Plex Mono (500, 600,
+  fixed-width figures) for every number. Width is rank.
 
   The Obsidian Platinum names (--obsidian, --platinum, --glacier…) are aliases
   at the end of :root, so every existing screen reads the new palette.
@@ -42,6 +42,22 @@
   --prism-ring: linear-gradient(115deg, var(--prism-ice), var(--prism-lilac), var(--prism-peach), var(--prism-mint), var(--prism-ice));
   --prism-edge: linear-gradient(90deg, transparent, var(--prism-ice), var(--prism-lilac), var(--prism-peach), transparent);
   /* ---------- Functional (always with an icon) ---------- */
+  /* Vantaris Tower (landing): the skyline, the lit windows, the desks' cloth, the ticket paper.
+     --sunset-warm only lights the act 1 sky and sun (src/landing/cityMaterials.ts). */
+  --glass-tower: #0B1220;
+  --sky-1: #0E1A2E;
+  --sky-2: #233A5C;
+  --sky-sunset: #1A2740;
+  --horizon-sunset: #C9B8C4;
+  --sunset-warm: #E89A6B;
+  --window-1: #E6EDF5;
+  --window-2: #C9D6E3;
+  --fabric-analyst: #2A2E35;
+  --fabric-oxford: #DCE3EA;
+  --fabric-vp: #1B2433;
+  --fabric-md: #22262D;
+  --ticket-paper: #EDEBE6;
+
   --gain: #7FB89A;
   --loss: #C98A8A;
 
@@ -146,7 +162,8 @@
 
   /* ---------- Type ---------- */
   --font-sans: 'Archivo Variable', 'Archivo', system-ui, sans-serif;
-  --font-mono: 'Martian Mono Variable', 'Martian Mono', ui-monospace, monospace;
+  --font-data: 'IBM Plex Mono', ui-monospace, monospace;
+  --font-mono: var(--font-data);
   --font-ui: var(--font-sans);
   --font-display: var(--font-sans);
   --font-figure: var(--font-mono);

@@ -17,9 +17,9 @@ function dropConsole() {
   };
 }
 
-// Preload the two font files every screen needs (Archivo, Martian Mono), so text paints in the right
+// Preload the two font files every screen needs (Archivo, IBM Plex Mono), so text paints in the right
 // face on first render (fontsource hashes the names, so this runs after bundling).
-const CRITICAL_FONTS = /(archivo-latin-wdth-normal|martian-mono-latin-wdth-normal)-[\w-]+\.woff2$/;
+const CRITICAL_FONTS = /(archivo-latin-wdth-normal|ibm-plex-mono-latin-(?:500|600)-normal)-[\w-]+\.woff2$/;
 function preloadFonts(base) {
   return {
     name: 'vantaris-preload-fonts',
