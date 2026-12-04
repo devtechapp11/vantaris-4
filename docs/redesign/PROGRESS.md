@@ -424,7 +424,41 @@ Reproduced in production with a real wheel scroll in Playwright. `scrollY` kept 
 - Continuous wheel scroll from 0 to 100 % on the production build at 1440 and 375: all 8 acts in order and no console errors. The captures were inspected.
 - Stills regenerated: `public/tower/act-1..7.webp`, the poster and the OG image.
 
+## Modelled 3D assets: Blender, Poly Haven, gltf-transform (4 Dec 2026)
+
+- **Tools.**
+  - Homebrew isn't installed, and installing it needs an administrator password, so it couldn't be done unattended. Blender 4.5.17 LTS comes from the official DMG (checksum verified) into `~/Applications`; uv 0.13 from its official installer into `~/.local/bin`; `blender-mcp` via `uv tool install`.
+  - The `blender` connector is registered in Claude Code (local config). It needs Blender's add-on running in the GUI, so the build runs headless (`blender --background --python`).
+  - `@gltf-transform/cli@4.5.1` (devDependency, pinned).
+- **Poly Haven (CC0).**
+  - `public/hdri/nyc-sunset.hdr` is `sunset_jhbcentral`, 1k: a pink twilight over rooftops, no gold. It only lights the scene (reflections and ambient light); the visible background stays our own sky, so no real place appears.
+  - `public/textures/steel-rough.jpg` and `steel-normal.jpg` are the roughness and normal maps of `blue_metal_plate`. There's no clean brushed steel on Poly Haven (almost all rusty), so the colour comes from the tokens.
+- **Models** (`node scripts/build-3d-assets.mjs` → Blender `scripts/build-3d-assets.py` → gltf-transform → `public/models/`).
+  - **Vale**, five figures (`vale-analyst`, `-associate`, `-vp`, `-md-rooftop`, `-md-penthouse`). Lofted surfaces (elliptical rings, a super-ellipse for the chest) with Subdivision Surface and smooth shading.
+    - Chrome helmet with a matte visor, two emissive eyes and ear pods. V torso, rounded shoulders, chrome arms posed point to point (biceps, elbow, forearm, hand with thumb).
+    - Each desk's clothes are lofted over the body: the Analyst's fleece vest with collar, zip, lanyard, badge and cup; the Associate's Oxford shirt with tie, sleeves rolled above the elbow and a watch; the VP's blazer with lapels and an open collar; the MD's three-piece (V-cut jacket, lapels, buttoned vest, tie, pocket square).
+    - The MD has his hands joined behind his back on the rooftop and faces the camera in the penthouse. One mesh per material, about 0.5–0.6 MB per Vale.
+  - **Tower** (`vantaris-tower.glb`, 105 KB): a dark-steel exoskeleton (corner columns, belt trusses at each setback, X-bracing in 25 m modules) and the crown's platinum blades.
+    - On the south face the bracing leaves an open band at each trading floor, so nothing crosses the view of floors 01–03.
+    - The rail moves 1.1 m out to clear it.
+  - **Cabin** (`elevator-cabin.glb`, 21 KB): extra-clear glass, brushed posts, a light ceiling and a control panel.
+- **Compression: quantisation, not Draco.** The production CSP (`vercel.json`: no `'wasm-unsafe-eval'`, no `blob:` workers) would block a Draco decoder (WASM in a blob worker), and that header is out of scope. Quantisation (KHR_mesh_quantization) is read by three.js with no decoder. Meshoptimizer simplification is held to 0.05 % of the bounds (~1 mm on a Vale).
+- **Integration.**
+  - The materials are rebuilt from tokens.css by mesh name.
+  - The HDRI lights the chrome through `<Environment>` with vertical Lightformers and an ice rim (`--prism-ice`). `environmentIntensity` follows the sky: 1 → 0.62 → 0.42.
+  - `ContactShadows` sit under the rooftop trio, each floor's Vale and the penthouse MD. Each one renders only while its scene is on screen, for 6 frames, then keeps its texture.
+  - Each Vale is drawn only within 90 m of the camera and on its own side of the penthouse cut.
+  - The wind gets gusts (two slow LFOs on gain and filter); it plays when `SOUND · ON` is active.
+- **Realism.**
+  - Night lit windows: 0.8 → 0.5 (an office tower at night, not a checkerboard). Offices light by bay of three windows and by floor.
+  - Two in three towers over 140 m get a stepped crown.
+  - The distant glass is darkened.
+- **Copy.** The rooftop caption reads `ROOFTOP DECK · ELEVATION 600M`, as asked again. The bubble reads `TOWER 600 M // DECK {y} M` so the two numbers don't contradict each other.
+- **Checks.** Continuous wheel scroll on the production build at 1440 and 375: all 8 acts, no console errors. Captures inspected; stills, poster and OG image regenerated.
+
 ## Décisions prises par défaut
+
+- The 3D prompt asks for an « ambre » sunset and a « bronze fumé » exoskeleton. Both conflict with the standing rule (no gold, yellow or amber), so the sunset stays copper and peach (`--sunset-warm`, `--prism-peach`) and the exoskeleton is dark steel (`--steel-700`).
 
 - The first deal on Floor 01 keeps the existing landing → `/start` handoff (graded on the page, closed on the server by `/start` for the real XP, `PENDING_KEY`). Signing in as a guest on the landing itself would make the router (`Gate`) leave `/` for `/start` mid-scroll, and changing the router's app logic is out of scope.
 
@@ -434,4 +468,6 @@ Reproduced in production with a real wheel scroll in Playwright. `scrollY` kept 
 ## Défauts connus
 
 - Software rendering (SwiftShader, used in CI captures) runs at 1–8 fps; real-GPU smoothness needs a check on a physical device.
+- **Penthouse depth of field: not shipped.** Postprocessing's DepthOfField reads the depth buffer, which the scene's `logarithmicDepthBuffer` encodes differently. The shader blur I tried (windows merged into blocks of light) read as grey stone, so it was removed.
+- In the penthouse, some towers at mid-distance (~2 km) still read as dim grey volumes.
 - The plans sheet in the penthouse scrolls on its own at 900 px of height; a wheel at the end of the page scrolls it, by design (`allowNestedScroll`).

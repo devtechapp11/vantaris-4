@@ -39,7 +39,7 @@ const ACT_UI: Record<ActId, ActUi> = {
   skyline: { caption: '40.7128° N · VANTARIS TOWER · SUNSET', prompt: 'SCROLL TO ASCEND', floor: null },
   reveal: { caption: 'ELEVATION 180M · VANTARIS TOWER', prompt: 'SCROLL TO ASCEND', floor: null },
   dive: { caption: 'APPROACHING TOWER · 600M', prompt: 'SCROLL TO ASCEND', floor: null },
-  rooftop: { caption: 'ROOFTOP DECK · ELEVATION 570M', prompt: 'SCROLL TO DESCEND', floor: 'MD' },
+  rooftop: { caption: 'ROOFTOP DECK · ELEVATION 600M', prompt: 'SCROLL TO DESCEND', floor: 'MD' },
   analyst: { caption: 'FLOOR 01 · ANALYST', prompt: 'SCROLL TO RISE', floor: '01' },
   associate: { caption: 'FLOOR 02 · ASSOCIATE', prompt: 'SCROLL TO RISE', floor: '02' },
   vp: { caption: 'FLOOR 03 · VICE PRESIDENT', prompt: 'SCROLL TO RISE', floor: '03' },
@@ -430,7 +430,7 @@ function Elevation({ live }: { live: boolean }) {
     const id = window.setInterval(() => setY(Math.round(towerLive.camY)), 250)
     return () => clearInterval(id)
   }, [live])
-  return <p className="tw-bubble glass">ELEVATION: {y} M // ROOFTOP DECK</p>
+  return <p className="tw-bubble glass">TOWER 600 M // DECK {y} M</p>
 }
 
 function Rooftop({ live = false }: { live?: boolean }) {

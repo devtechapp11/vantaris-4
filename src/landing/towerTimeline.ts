@@ -30,7 +30,7 @@ export const towerState = {
   t: 0,               // progression globale 0–1 (lue chaque frame, jamais en state React)
   act: 'skyline' as ActId,
   sky: 0,             // 0 = sunset new-yorkais, 1 = heure bleue, 2 = nuit bleue
-  litWindows: 0.2,    // part de fenêtres allumées : 0.2 → 0.6 → 0.8
+  litWindows: 0.2,    // part de fenêtres allumées : 0.2 → 0.42 → 0.5 (une tour de bureaux la nuit, pas un damier)
   crash: 0,           // 0 → 1 : crash zoom 50 → 85 mm, piloté au TEMPS (0,35 s), pas au scroll
 }
 
@@ -45,8 +45,8 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
   // Ciel : sunset tenu pendant le hook et la révélation, bascule pendant la plongée, nuit en descendant à l'étage 01
   tl.fromTo(towerState, { sky: 0 }, { sky: 1, duration: 0.1 }, CRASH_AT)
   tl.to(towerState, { sky: 2, duration: 0.06 }, 0.3)
-  tl.fromTo(towerState, { litWindows: 0.2 }, { litWindows: 0.6, duration: 0.1 }, CRASH_AT)
-  tl.to(towerState, { litWindows: 0.8, duration: 0.06 }, 0.3)
+  tl.fromTo(towerState, { litWindows: 0.2 }, { litWindows: 0.42, duration: 0.1 }, CRASH_AT)
+  tl.to(towerState, { litWindows: 0.5, duration: 0.06 }, 0.3)
 
   let crashed = false
   const st = ScrollTrigger.create({
@@ -92,7 +92,7 @@ export function setTowerStateAt(t: number) {
   const ramp = (x: number, a: number, d: number) => Math.min(1, Math.max(0, (x - a) / d))
   towerState.t = t
   towerState.sky = ramp(t, CRASH_AT, 0.1) + ramp(t, 0.3, 0.06)
-  towerState.litWindows = 0.2 + 0.4 * ramp(t, CRASH_AT, 0.1) + 0.2 * ramp(t, 0.3, 0.06)
+  towerState.litWindows = 0.2 + 0.22 * ramp(t, CRASH_AT, 0.1) + 0.08 * ramp(t, 0.3, 0.06)
   towerState.crash = t >= CRASH_AT ? 1 : 0
   let current: (typeof ACTS)[number] = ACTS[0]
   for (const a of ACTS) if (t >= a.at - 0.001) current = a

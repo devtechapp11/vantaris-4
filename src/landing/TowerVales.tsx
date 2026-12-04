@@ -1,12 +1,36 @@
-import { useMemo } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { FLOOR_Y, PENTHOUSE, ROOF_VALES } from './towerCamera'
+import { ContactShadows } from '@react-three/drei'
+import { FLOOR_Y, PENT_CUT_AT, PENTHOUSE, ROOF_VALES } from './towerCamera'
 import { VOLUMES } from './TowerModel'
 import { towerState } from './towerTimeline'
+import { readTokenColor } from './cityMaterials'
 import ValeFigure from './ValeFigure'
+
+// the rooftop trio and the penthouse MD are 10 m apart: each is shown only on its side of the cut
+const ROOF_RANGE = [0, PENT_CUT_AT] as const
+const PENT_RANGE = [PENT_CUT_AT, 1.01] as const
 
 /** z of the south face of the volume holding a floor. */
 const faceAt = (y: number) => (VOLUMES.find((v) => y >= v.y0 && y < v.y1)?.size ?? 46) / 2
+
+/**
+ * A contact shadow that exists only while its scene is on screen (t in [from, to]). A ContactShadows pass
+ * re-renders the scene from below; rendering it for a few frames once, then keeping the texture, makes it free.
+ */
+function ShadowWhile({ from, to, ...props }: { from: number; to: number } & Parameters<typeof ContactShadows>[0]) {
+  const [on, setOn] = useState(false)
+  const last = useRef(false)
+  useFrame(() => {
+    const now = towerState.t >= from && towerState.t <= to
+    if (now !== last.current) {
+      last.current = now
+      setOn(now)
+    }
+  })
+  const color = useMemo(() => readTokenColor('--void'), [])
+  return on ? <ContactShadows frames={6} resolution={512} blur={2.2} far={2.2} opacity={0.75} color={color} {...props} /> : null
+}
 
 /**
  * The cast, by rank. Rooftop (backs to the camera, at the railing, facing the far bank): Analyst, Associate,
@@ -22,19 +46,26 @@ export default function TowerVales({ reduced }: { reduced: boolean }) {
     mdEyes.current = target > mdEyes.current ? Math.min(target, mdEyes.current + step) : Math.max(target, mdEyes.current - step * 2)
   })
   const roof = FLOOR_Y.PH
-  const floor = (desk: 'analyst' | 'associate' | 'vp', y: number) => (
-    <ValeFigure desk={desk} position={[2, y, faceAt(y) - 2]} rotation={[0, -0.12, 0]} reduced={reduced} />
-  )
+  const floors = [
+    { desk: 'analyst' as const, y: FLOOR_Y['01'], from: 0.3, to: 0.46 },
+    { desk: 'associate' as const, y: FLOOR_Y['02'], from: 0.45, to: 0.62 },
+    { desk: 'vp' as const, y: FLOOR_Y['03'], from: 0.6, to: 0.81 },
+  ]
   return (
     <group>
       {/* seen from behind, +x is screen-left: Analyst left, MD right */}
-      <ValeFigure desk="analyst" position={[ROOF_VALES.x, roof, ROOF_VALES.z]} reduced={reduced} />
-      <ValeFigure desk="associate" position={[0, roof, ROOF_VALES.z]} reduced={reduced} />
-      <ValeFigure desk="md" pose="behind" position={[-ROOF_VALES.x, roof, ROOF_VALES.z]} reduced={reduced} />
-      {floor('analyst', FLOOR_Y['01'])}
-      {floor('associate', FLOOR_Y['02'])}
-      {floor('vp', FLOOR_Y['03'])}
-      <ValeFigure desk="md" position={[...PENTHOUSE.md]} rotation={[0, Math.PI, 0]} eyes={mdEyes} reduced={reduced} />
+      <ValeFigure desk="analyst" position={[ROOF_VALES.x, roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
+      <ValeFigure desk="associate" position={[0, roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
+      <ValeFigure desk="md" pose="rooftop" position={[-ROOF_VALES.x, roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
+      <ShadowWhile from={0.16} to={0.34} position={[0, roof + 0.012, ROOF_VALES.z]} scale={[6.5, 2.4]} />
+      {floors.map((f) => (
+        <group key={f.desk}>
+          <ValeFigure desk={f.desk} position={[2, f.y, faceAt(f.y) - 2]} rotation={[0, -0.12, 0]} reduced={reduced} />
+          <ShadowWhile from={f.from} to={f.to} position={[2, f.y + 0.012, faceAt(f.y) - 2]} scale={2.6} />
+        </group>
+      ))}
+      <ValeFigure desk="md" pose="penthouse" position={[...PENTHOUSE.md]} rotation={[0, Math.PI, 0]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} />
+      <ShadowWhile from={0.8} to={1.01} position={[PENTHOUSE.md[0], PENTHOUSE.y + 0.012, PENTHOUSE.md[2]]} scale={2.8} />
     </group>
   )
 }
