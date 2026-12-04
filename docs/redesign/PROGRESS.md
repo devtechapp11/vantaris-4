@@ -377,9 +377,16 @@ IBM Plex Mono 500/600 (`@fontsource`) is `--font-data` (and `--font-mono`) every
   Triangles stay at or under 306 k. The fps numbers come from SwiftShader (software rendering, 1–12 fps), so they are not a hardware measurement.
 - To fit the budget (it was 523 at t = 0), the room furniture, the elevator and the Vales are hidden when the camera is more than 600 m from the tower axis (`Near`). That also keeps them out of the river's mirror pass. The room shells stay, because they close the facade's translucent panel.
 
+## §11 Build fingerprint
+
+`<meta name="vantaris-build" content="%VANTARIS_BUILD%">` in `index.html`. The `vantaris-build` plugin in `vite.config.js` fills it with `VERCEL_GIT_COMMIT_SHA`, or `git rev-parse HEAD` when that is unset.
+
 ## Décisions prises par défaut
 
 - The first deal on Floor 01 keeps the existing landing → `/start` handoff (graded on the page, closed on the server by `/start` for the real XP, `PENDING_KEY`). Signing in as a guest on the landing itself would make the router (`Gate`) leave `/` for `/start` mid-scroll, and changing the router's app logic is out of scope.
+
+- The forbidden word appears only in the standard platform tags already on `main`: `apple-mobile-web-app-*` and `apple-touch-icon` in `index.html`. Those are browser API names, not copy, and removing them would break the iOS home-screen icon and title. No visible text contains it.
+- Two non-landing files changed, both for the mono font switch only (the one effect the prompt allows): the share plaque (`src/exercise/plaqueImage.ts`) and the field glyph atlas (`src/fx/field/glyphAtlas.ts`). Each now names IBM Plex Mono instead of Martian Mono.
 
 ## Défauts connus
 

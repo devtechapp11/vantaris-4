@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
+import { execSync } from 'node:child_process';
 import { transform } from 'esbuild';
 
 // Vite 8 transforms app code with Oxc, so `esbuild.drop` alone misses the
@@ -46,6 +47,19 @@ function preloadFonts(base) {
   };
 }
 
+// Stamps the commit into <meta name="vantaris-build">, so a deploy can be checked against the merge SHA.
+function buildFingerprint() {
+  let sha = process.env.VERCEL_GIT_COMMIT_SHA;
+  if (!sha) {
+    try {
+      sha = execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    } catch {
+      sha = 'unknown';
+    }
+  }
+  return { name: 'vantaris-build', transformIndexHtml: (html) => html.replace('%VANTARIS_BUILD%', sha) };
+}
+
 // `vite build` → the real app (Supabase + Razorpay).
 // `vite build --mode demo` → a self-contained preview with a local backend.
 // The alias swaps the whole backend module, so the real build never contains
@@ -55,7 +69,7 @@ export default defineConfig(({ mode, command }) => {
   const base = process.env.QA_BASE ?? (mode === 'demo' ? './' : '/');
   const production = command === 'build' && mode === 'production';
   return {
-    plugins: [react(), preloadFonts(base), ...(production ? [dropConsole()] : [])],
+    plugins: [react(), buildFingerprint(), preloadFonts(base), ...(production ? [dropConsole()] : [])],
     base,
     // /dev/* sign-off pages: in dev, local builds and Vercel previews, never in
     // a Vercel production deployment (the routes and their chunks drop out).
