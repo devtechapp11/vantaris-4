@@ -229,17 +229,18 @@
 
 /* ---------- Narrow screens: bottom sheets, the scene above them ---------- */
 @media (max-width: 900px), (max-aspect-ratio: 3/2) {
-  .tw-floor { left: 12px; right: 12px; width: auto; top: auto; bottom: 64px; max-height: 56svh; padding: 18px; }
-  .tw-ph { left: 12px; right: 12px; top: 40svh; bottom: 60px; padding: 18px; border-radius: 20px; background: color-mix(in oklab, var(--void-2) 82%, transparent); }
+  /* the sheets clear the HUD strip (caption, sound, split-flap) at the bottom */
+  .tw-floor { left: 12px; right: 12px; width: auto; top: auto; bottom: 104px; max-height: 54svh; padding: 18px; }
+  .tw-ph { left: 12px; right: 12px; top: 40svh; bottom: 104px; padding: 18px; border-radius: 20px; background: color-mix(in oklab, var(--void-2) 82%, transparent); }
   .tw-plans { grid-template-columns: 1fr; }
   .tw-modules {
-    top: auto; bottom: 64px; left: 0; right: 0; width: auto; transform: none;
+    top: auto; bottom: 104px; left: 0; right: 0; width: auto; transform: none;
     display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 16px; gap: 10px;
   }
   .tw-module { flex: 0 0 210px; scroll-snap-align: start; }
   .tw-dive-copy { top: calc(env(safe-area-inset-top, 0px) + 84px); bottom: auto; left: 16px; right: 16px; }
-  .tw-reveal { left: 16px; right: 16px; bottom: 76px; }
-  .tw-card { left: 16px; right: 16px; bottom: 84px; max-width: none; }
+  .tw-reveal { left: 16px; right: 16px; bottom: 104px; }
+  .tw-card { left: 16px; right: 16px; bottom: 112px; max-width: none; }
   .tw-bubble { right: 16px; bottom: auto; top: 46svh; }
   .tw-flap { top: auto; left: auto; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 44px); }
   .tw-caption { max-width: 60vw; }
@@ -248,9 +249,11 @@
   .tw-nav { gap: 4px; padding-left: 12px; }
   .tw-h1 { font-size: clamp(32px, 9.4vw, 40px); }
   .tw-reveal { bottom: 84px; }
+  .tw-floor, .tw-ph, .tw-modules { bottom: 76px; }
+  .tw-card { bottom: 84px; }
   .tw-bubble { top: 62svh; }
   .tw-roof .tw-rank-title { top: calc(env(safe-area-inset-top, 0px) + 104px); }
-  .tw-dive-copy { top: calc(env(safe-area-inset-top, 0px) + 104px); }
+  .tw-dive-copy { top: calc(env(safe-area-inset-top, 0px) + 128px); }
   .tw-nav-links button { padding: 0 8px; font-size: 11px; }
   .tw-nav-floor { display: none; }
   .tw-nav-brand > span > :not(:first-child) { display: none; }
@@ -269,6 +272,13 @@
   opacity: 0; transition: opacity 300ms ease;
 }
 .tw-poster.is-on { opacity: 1; }
+/* the stills are bright (city lights): the copy sits on a void ramp from the bottom-left */
+.tw-posters::after {
+  content: ''; position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, color-mix(in oklab, var(--void) 70%, transparent) 0%, transparent 65%),
+    linear-gradient(to top, color-mix(in oklab, var(--void) 85%, transparent) 0%, transparent 60%);
+}
 .tw-sections { position: relative; z-index: 10; }
 .tw-sec {
   position: relative; min-height: 100svh; display: flex; flex-direction: column; justify-content: flex-end;
