@@ -4,6 +4,8 @@ declare const __DEV_PAGES__: boolean;
 /** /dev/tower?capture=1 sets this once the shaders are compiled and three frames have rendered. */
 interface Window {
   __towerReady?: boolean;
+  /** QA builds: frames the landing's canvas has rendered. */
+  __towerFrames?: number;
 }
 
 interface ImportMetaEnv {
