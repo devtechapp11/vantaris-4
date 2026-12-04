@@ -1,0 +1,750 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import Lenis from 'lenis'
+import { gsap } from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { SplitText } from 'gsap/SplitText'
+import Logo from '../components/Logo'
+import LegalLinks from '../components/LegalLinks'
+import { useApp } from '../app/AppContext'
+import { usePrefs } from '../app/prefs'
+import { useMeta } from '../app/useMeta'
+import { usePlans } from '../app/usePlans'
+import { money } from '../lib/format'
+import { BRAND } from '../lib/config'
+import { fieldBus } from '../fx/field/fieldBus'
+import { isLowPower } from '../vale/lowPower'
+import { siteSound } from '../vale/siteSound'
+import { valeMidas } from '../vale/valeMidas'
+import FirstDealCard, { PENDING_KEY } from '../onboarding/FirstDealCard'
+import { FIRST_DEAL_TICKET } from '../onboarding/firstDeal'
+import { saveState } from '../onboarding/machine'
+import { ACTS, CRASH_AT, createTowerTimeline, towerState, type ActId } from './towerTimeline'
+import { SplitFlap, type Floor } from './SplitFlap'
+import { cutBus, towerLive } from './towerLive'
+import { rememberedSound, rememberSound, towerSound } from './towerSound'
+import { ArrowIcon, CheckIcon, ChronoIcon, CrosshairIcon, StarIcon } from './icons'
+import './split-flap.css'
+import './tower.css'
+
+gsap.registerPlugin(ScrollTrigger, SplitText)
+
+// The canvas, the city, the tower and the post-processing: one lazy chunk, never in the app's initial JS.
+const TowerScene = lazy(() => import('./TowerScene'))
+
+const DEV_JUMP = import.meta.env.VITE_DEV_ROUTES === '1'
+
+type ActUi = { caption: ReactNode; prompt: string; floor: Floor | null }
+const ACT_UI: Record<ActId, ActUi> = {
+  skyline: { caption: 'VANTARIS TOWER // ACT 01 · THE SKYLINE', prompt: 'SCROLL TO ENTER', floor: null },
+  reveal: { caption: 'VANTARIS TOWER // ACT 01 · THE SKYLINE', prompt: 'SCROLL TO ENTER', floor: null },
+  dive: {
+    caption: <>ACT 02 · DESCENT // TARGET LOCKED: VANTARIS TOWER // CRASH ZOOM 50MM <ArrowIcon size={11} className="tw-inline-icon" /> 85MM</>,
+    prompt: 'SCROLL TO DESCEND',
+    floor: null,
+  },
+  rooftop: { caption: 'ACT 03 · THE ROOFTOP // ANALYST TO MANAGING DIRECTOR', prompt: 'SCROLL TO BEGIN', floor: 'PH' },
+  analyst: { caption: 'ACT 04 · FLOOR 01 // ANALYST LEVEL // PATH TRAINING', prompt: 'SCROLL TO ADVANCE', floor: '01' },
+  associate: { caption: 'ACT 05 · FLOOR 02 // ASSOCIATE LEVEL // BLITZ SPEEDRUN', prompt: 'SCROLL TO ADVANCE', floor: '02' },
+  vp: { caption: 'ACT 06 · FLOOR 03 // VICE PRESIDENT LEVEL // VAULT & RANK', prompt: 'SCROLL TO ADVANCE', floor: '03' },
+  penthouse: { caption: 'ACT 07 · PENTHOUSE // MANAGING DIRECTOR // PLANS', prompt: 'PENTHOUSE', floor: 'PH' },
+}
+const FLOORS: Floor[] = ['01', '02', '03', 'PH']
+/** Width is rank (titles of 40 px and more only). */
+const RANK = {
+  analyst: { stretch: '62%', weight: 520, track: '0.005em' },
+  associate: { stretch: '85%', weight: 560, track: '0' },
+  vp: { stretch: '105%', weight: 600, track: '-0.005em' },
+  md: { stretch: '125%', weight: 640, track: '-0.01em' },
+} as const
+type Rank = keyof typeof RANK
+const rankStyle = (r: Rank) => ({ fontStretch: RANK[r].stretch, fontWeight: RANK[r].weight, letterSpacing: RANK[r].track })
+
+/** Which act's DOM is on screen at t: the manifesto shows from t ≥ 0.04 and leaves between 0.10 and 0.12. */
+function panelAt(t: number): ActId | null {
+  if (t < 0.04) return null
+  if (t < 0.11) return 'reveal'
+  if (t < 0.12) return null
+  let cur: ActId = 'dive'
+  for (const a of ACTS) if (t >= a.at - 0.001) cur = a.id
+  return cur
+}
+
+type Played = { seconds: number } | null
+type Nav = { go: (id: ActId) => void; enter: () => void }
+
+function useNoGlass() {
+  const [poster] = useState(() => {
+    if (typeof window === 'undefined') return true
+    try {
+      return !document.createElement('canvas').getContext('webgl2')
+    } catch {
+      return true
+    }
+  })
+  return poster
+}
+
+/**
+ * The landing: « Vantaris Tower · NYC Skyline ». A fixed 3D scene driven by one scroll timeline (900 vh),
+ * seven acts of real DOM text over it, the permanent HUD (nav pill, caption, scroll prompt, split-flap,
+ * sound pill). Reduced motion, no WebGL2 or a device that can't keep up: the same text over still posters.
+ */
+export default function TowerLanding() {
+  const prefs = usePrefs() as { reduceMotion?: boolean }
+  const [osReduced] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const noGl2 = useNoGlass()
+  const [degraded, setDegraded] = useState(false)
+  const poster = osReduced || Boolean(prefs.reduceMotion) || noGl2 || degraded
+  const navigate = useNavigate()
+  const { session } = useApp() as unknown as { session: unknown }
+  ;(useMeta as (o: { path: string; description: string }) => void)({ path: '/', description: 'The gamified elite finance & M&A training grounds. Climb the tower, close the deals.' })
+  useEffect(() => {
+    document.title = `${BRAND.name} — Don't study finance. Do finance.`
+  }, [])
+
+  useEffect(() => {
+    fieldBus.setScene('landing')
+    const play = valeMidas.play
+    valeMidas.play = (fn) => siteSound.play(fn)
+    return () => {
+      fieldBus.setScene('app')
+      valeMidas.play = play
+      towerSound.stop()
+    }
+  }, [])
+
+  const enter = useCallback(() => navigate(session ? '/app' : '/start'), [navigate, session])
+  const [played, setPlayed] = useState<Played>(null)
+
+  return poster ? (
+    <PosterLanding enter={enter} played={played} setPlayed={setPlayed} />
+  ) : (
+    <LiveLanding enter={enter} played={played} setPlayed={setPlayed} onDegrade={() => setDegraded(true)} />
+  )
+}
+
+type LandingProps = { enter: () => void; played: Played; setPlayed: (p: Played) => void }
+
+function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { onDegrade: () => void }) {
+  const root = useRef<HTMLDivElement>(null)
+  const [act, setAct] = useState<ActId>('skyline')
+  const [panel, setPanel] = useState<ActId | null>(null)
+  const [ready, setReady] = useState(false)
+  const [lowPower] = useState(isLowPower)
+  const jump = useMemo(() => {
+    if (!DEV_JUMP) return null
+    const v = new URLSearchParams(location.search).get('t')
+    return v == null ? null : Math.min(1, Math.max(0, Number(v)))
+  }, [])
+  const ctl = useRef<{ lenis: Lenis; scrollToAct: (id: ActId) => number } | null>(null)
+  const cut = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const el = root.current
+    if (!el) return undefined
+    const lenis = new Lenis({ autoRaf: false, lerp: 0.09 })
+    lenis.on('scroll', ScrollTrigger.update)
+    const tick = (time: number) => lenis.raf(time * 1000)
+    gsap.ticker.add(tick)
+    gsap.ticker.lagSmoothing(0)
+    const tl = createTowerTimeline(el, (id) => {
+      setAct(id)
+      if (id === 'analyst' || id === 'associate' || id === 'vp' || id === 'penthouse') towerSound.ding()
+    })
+    ctl.current = { lenis, scrollToAct: tl.scrollToAct }
+    if (jump != null) {
+      // On a label, its exact scroll position (plus a hair, so that act's own DOM is the one on screen).
+      const label = ACTS.find((a) => Math.abs(a.at - jump) < 1e-6)
+      const y = label ? tl.scrollToAct(label.id) + 4 : el.offsetTop + jump * (el.offsetHeight - innerHeight)
+      lenis.scrollTo(y, { immediate: true, force: true })
+      ScrollTrigger.update()
+    }
+    return () => {
+      tl.destroy()
+      gsap.ticker.remove(tick)
+      gsap.ticker.lagSmoothing(500, 33)
+      lenis.destroy()
+      ctl.current = null
+      towerState.t = 0
+      towerState.act = 'skyline'
+    }
+  }, [jump])
+
+  // One loop for what follows t continuously: which panel is up, the crash sound, the ambience.
+  useEffect(() => {
+    let id = 0
+    let lastT = towerState.t
+    let lastPanel: ActId | null | undefined
+    const loop = () => {
+      const t = towerState.t
+      const p = panelAt(t)
+      if (p !== lastPanel) {
+        lastPanel = p
+        setPanel(p)
+      }
+      if (lastT < CRASH_AT && t >= CRASH_AT) towerSound.crash()
+      lastT = t
+      towerSound.update({ rooftop: towerState.act === 'rooftop', cabinSpeed: towerLive.cabinSpeed })
+      id = requestAnimationFrame(loop)
+    }
+    id = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(id)
+  }, [])
+
+  // The hard cut from the rooftop to the rail: one frame of --void, then a 150 ms fade back.
+  useEffect(() => cutBus.subscribe(() => {
+    const c = cut.current
+    if (!c) return
+    c.classList.remove('is-fading')
+    c.classList.add('is-on')
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      c.classList.remove('is-on')
+      c.classList.add('is-fading')
+    }))
+  }), [])
+
+  const go = useCallback((id: ActId) => {
+    const c = ctl.current
+    if (c) c.lenis.scrollTo(c.scrollToAct(id), { duration: 1.6 })
+  }, [])
+  const nav: Nav = { go, enter }
+  const ui = ACT_UI[act]
+
+  return (
+    <div ref={root} className="tw tw--live" style={{ height: '900vh' }}>
+      <TowerGlassFilter />
+      <a href="#tw-plans" className="tw-skip" onClick={(e) => { e.preventDefault(); go('penthouse'); document.getElementById('tw-plans-title')?.focus() }}>Skip to plans</a>
+      <Suspense fallback={null}>
+        <TowerScene mode="live" monitor={jump == null} lowPower={lowPower} reduced={false} onReady={() => setReady(true)} onPoster={onDegrade} />
+      </Suspense>
+      <div ref={cut} className="tw-cut" aria-hidden="true" />
+      <div className={`tw-preloader ${ready ? 'is-gone' : ''}`} aria-hidden={ready}>
+        <Logo size={30} />
+      </div>
+      <NavPill nav={nav} act={act} />
+      {act === 'dive' && <Viewfinder />}
+      <main id="main" tabIndex={-1} className="tw-acts">
+        <h1 className="visually-hidden">Vantaris: don't study finance. Do finance.</h1>
+        <Panel on={panel === 'reveal'} className="tw-panel--reveal"><Reveal nav={nav} live on={panel === 'reveal'} /></Panel>
+        <Panel on={panel === 'dive'} className="tw-panel--dive"><Dive /></Panel>
+        <Panel on={panel === 'rooftop'} className="tw-panel--roof"><Rooftop live /></Panel>
+        <Panel on={panel === 'analyst'} className="tw-panel--floor"><FloorOne on={panel === 'analyst'} setPlayed={setPlayed} /></Panel>
+        <Panel on={panel === 'associate'} className="tw-panel--floor"><FloorTwo on={panel === 'associate'} /></Panel>
+        <Panel on={panel === 'vp'} className="tw-panel--floor"><FloorThree on={panel === 'vp'} /></Panel>
+        <Panel on={panel === 'penthouse'} className="tw-panel--ph"><Penthouse nav={nav} played={played} /></Panel>
+      </main>
+      <Hud ui={ui} act={act} />
+    </div>
+  )
+}
+
+/** The liquid refraction of the landing's glass (scale 18, Chromium only); the app's filter keeps its own. */
+function TowerGlassFilter() {
+  return (
+    <svg width="0" height="0" aria-hidden="true" focusable="false" style={{ position: 'absolute' }}>
+      <filter id="vt-liquid-tower" x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves={2} seed={7} result="noise" />
+        <feGaussianBlur in="noise" stdDeviation="2" result="soft" />
+        <feDisplacementMap in="SourceGraphic" in2="soft" scale={18} xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </svg>
+  )
+}
+
+function Panel({ on, className = '', children }: { on: boolean; className?: string; children: ReactNode }) {
+  return (
+    <section className={`tw-panel ${className} ${on ? 'is-on' : ''}`} aria-hidden={!on} inert={!on} data-lenis-prevent={on ? '' : undefined}>
+      {children}
+    </section>
+  )
+}
+
+/* ---------- Permanent HUD ---------- */
+
+function NavPill({ nav, act }: { nav: Nav; act: ActId }) {
+  const floor = ACT_UI[act].floor
+  const inside = act === 'analyst' || act === 'associate' || act === 'vp' || act === 'penthouse'
+  return (
+    <header className="tw-nav glass glass--liquid">
+      <Link to="/" className="tw-nav-brand" aria-label={`${BRAND.name}, home`}>
+        <Logo size={20} />
+      </Link>
+      {inside && floor && <span className="tw-nav-floor" aria-hidden="true">{floor === 'PH' ? 'PH' : `FLOOR ${floor}`} / 04</span>}
+      <nav className="tw-nav-links" aria-label="The tower">
+        <button type="button" onClick={() => nav.go('analyst')}>Path</button>
+        <button type="button" onClick={() => nav.go('associate')}>Blitz</button>
+        <button type="button" onClick={() => nav.go('vp')}>Vault</button>
+        <button type="button" onClick={() => nav.go('vp')}>Rank</button>
+        <button type="button" className="tw-nav-enter" onClick={nav.enter}>Enter</button>
+      </nav>
+    </header>
+  )
+}
+
+function SoundPill() {
+  const on = useSyncExternalStore(siteSound.subscribe, siteSound.get, siteSound.get)
+  const [wanted] = useState(rememberedSound)
+  // A remembered ON needs a gesture before the browser lets the audio start.
+  useEffect(() => {
+    if (!wanted || siteSound.get()) return undefined
+    const arm = () => siteSound.set(true)
+    addEventListener('pointerdown', arm, { once: true })
+    addEventListener('keydown', arm, { once: true })
+    return () => {
+      removeEventListener('pointerdown', arm)
+      removeEventListener('keydown', arm)
+    }
+  }, [wanted])
+  const shown = on || (wanted && !siteSound.get())
+  return (
+    <button
+      type="button"
+      className="tw-sound glass"
+      aria-pressed={on}
+      onClick={() => {
+        const next = !on
+        siteSound.set(next)
+        rememberSound(next)
+        if (!next) towerSound.stop()
+      }}
+    >
+      SOUND · {shown ? 'ON' : 'OFF'}
+    </button>
+  )
+}
+
+function Hud({ ui, act }: { ui: ActUi; act: ActId }) {
+  const flapOn = act !== 'skyline' && act !== 'reveal' && act !== 'dive'
+  return (
+    <>
+      <p className="tw-caption" aria-hidden="true">{ui.caption}</p>
+      <p className="tw-prompt" aria-hidden="true">
+        <span>{ui.prompt}</span>
+        <span className="tw-prompt-sep"> · </span>
+        {FLOORS.map((f, i) => (
+          <span key={f} className={ui.floor === f ? 'is-here' : ''}>{f}{i < FLOORS.length - 1 ? ' / ' : ''}</span>
+        ))}
+      </p>
+      <SoundPill />
+      {flapOn && ui.floor && (
+        <div className="tw-flap">
+          <SplitFlap floor={ui.floor} onFlap={towerSound.flap} />
+        </div>
+      )}
+    </>
+  )
+}
+
+function Viewfinder() {
+  return (
+    <div className="tw-finder" aria-hidden="true">
+      {['tl', 'tr', 'bl', 'br'].map((c) => (
+        <svg key={c} className={`tw-finder-${c}`} width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square">
+          <path d="M1 16V1h15" />
+        </svg>
+      ))}
+      <CrosshairIcon size={28} className="tw-finder-center" />
+    </div>
+  )
+}
+
+/* ---------- Acts ---------- */
+
+function Reveal({ nav, live = false, on = true }: { nav: Nav; live?: boolean; on?: boolean }) {
+  const h1 = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (!live || !on || !h1.current) return undefined
+    const split = SplitText.create(h1.current, { type: 'lines', mask: 'lines' })
+    const tw = gsap.from(split.lines, { yPercent: 110, duration: 0.9, ease: 'expo.out', stagger: 0.08 })
+    return () => {
+      tw.kill()
+      split.revert()
+    }
+  }, [live, on])
+  return (
+    <div className="tw-reveal">
+      <h2 ref={h1} className="tw-h1">
+        <span className="tw-chrome tw-line">DON&apos;T STUDY FINANCE.</span>
+        <span className="tw-chrome tw-line">DO FINANCE.</span>
+      </h2>
+      <p className="tw-lede">The gamified elite finance &amp; M&amp;A training grounds. Climb the tower, close the deals.</p>
+      <div className="tw-ctas">
+        <button type="button" className="btn btn--primary btn--lg tw-btn" onClick={() => nav.go('analyst')}>
+          PLAY FIRST DEAL <ArrowIcon />
+        </button>
+        <button type="button" className="tw-btn tw-btn--glass glass" onClick={() => nav.go('dive')}>EXPLORE THE TOWER</button>
+      </div>
+    </div>
+  )
+}
+
+const MODULES = [
+  { name: 'DCF MODELING', line: 'Cash Flow & Discount Rates', path: 'M2 22 L12 18 L22 19 L32 12 L42 9 L52 4' },
+  { name: 'LBO LEVERAGE', line: 'Debt Structuring & Returns', path: 'M2 6 L14 9 L26 13 L38 18 L52 22' },
+  { name: 'M&A ADVISORY', line: 'Synergies & Accretion', path: 'M2 18 L16 18 L16 10 L30 10 L30 14 L52 6' },
+  { name: 'COMPS & VALUATION', line: 'Multiples Analysis', path: 'M6 22 V12 M16 22 V8 M26 22 V14 M36 22 V6 M46 22 V11' },
+  { name: '3 STATEMENTS', line: 'Core Financial Integration', path: 'M2 8 H52 M2 15 H40 M2 22 H46' },
+]
+
+function Dive() {
+  return (
+    <div className="tw-dive">
+      <div className="tw-dive-copy">
+        <h2 className="tw-h1 tw-h1--dive">
+          <span className="tw-chrome tw-line">REAL DEAL LOGIC.</span>
+          <span className="tw-chrome tw-line">FIVE MINUTES A DAY.</span>
+        </h2>
+        <p className="tw-lede">Deal-style cases, built like the real thing.</p>
+      </div>
+      <ul className="tw-modules" aria-label="Modules">
+        {MODULES.map((m) => (
+          <li key={m.name} className="tw-module glass glass--liquid">
+            <svg viewBox="0 0 54 26" width="54" height="26" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden="true">
+              <path d={m.path} />
+            </svg>
+            <p className="tw-module-name">{m.name}</p>
+            <p className="tw-module-line">{m.line}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function Elevation({ live }: { live: boolean }) {
+  const [y, setY] = useState(() => Math.round(live ? towerLive.camY : 571.7))
+  useEffect(() => {
+    if (!live) return undefined
+    const id = window.setInterval(() => setY(Math.round(towerLive.camY)), 250)
+    return () => clearInterval(id)
+  }, [live])
+  return <p className="tw-bubble glass">ELEVATION: {y} M // ROOFTOP DECK</p>
+}
+
+function Rooftop({ live = false }: { live?: boolean }) {
+  return (
+    <div className="tw-roof">
+      <h2 className="tw-rank-title">
+        <span style={rankStyle('analyst')}>ANALYST TO</span>
+        <span style={rankStyle('md')}>MANAGING DIRECTOR.</span>
+      </h2>
+      <p className="tw-card glass glass--liquid">Every deal you close earns your rank.</p>
+      <Elevation live={live} />
+    </div>
+  )
+}
+
+/** A floor's glass card; its title widens to the desk's rank as the cabin arrives (600 ms). */
+function FloorCard({ rank, from, title, sub, on, children }: { rank: Rank; from: Rank; title: string; sub: string; on: boolean; children: ReactNode }) {
+  return (
+    <article className="tw-floor glass glass--liquid">
+      <h2 className="tw-floor-title" style={rankStyle(on ? rank : from)}>{title}</h2>
+      <p className="tw-floor-sub">{sub}</p>
+      {children}
+    </article>
+  )
+}
+
+function FloorOne({ on, setPlayed }: { on: boolean; setPlayed: (p: Played) => void }) {
+  const navigate = useNavigate()
+  const wrap = useRef<HTMLDivElement>(null)
+  const shownAt = useRef<number | null>(null)
+  const [closedIn, setClosedIn] = useState<number | null>(null)
+  useEffect(() => {
+    if (on && shownAt.current == null) shownAt.current = performance.now()
+  }, [on])
+  // The visitor's real time, from the card's first appearance to the verdict.
+  useEffect(() => {
+    const el = wrap.current
+    if (!el) return undefined
+    const mo = new MutationObserver(() => {
+      if (closedIn == null && shownAt.current != null && el.querySelector('.st-after')) {
+        const s = (performance.now() - shownAt.current) / 1000
+        setClosedIn(s)
+        setPlayed({ seconds: s })
+      }
+    })
+    mo.observe(el, { childList: true, subtree: true })
+    return () => mo.disconnect()
+  }, [closedIn, setPlayed])
+  // Keys 1–3 pick an answer, Enter checks (the landing scrolls with every other key).
+  useEffect(() => {
+    if (!on) return undefined
+    const key = (e: KeyboardEvent) => {
+      const el = wrap.current
+      if (!el || el.querySelector('.st-after')) return
+      const n = Number(e.key)
+      const choices = el.querySelectorAll<HTMLElement>('[data-choice-id]')
+      if (n >= 1 && n <= choices.length) choices[n - 1]?.click()
+      if (e.key === 'Enter') el.querySelector<HTMLButtonElement>('.st-cta')?.click()
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [on])
+  return (
+    <FloorCard rank="analyst" from="associate" title="FLOOR 01 · ANALYST" sub="YOUR FIRST DEAL · 15 SECONDS" on={on}>
+      <div ref={wrap} className="tw-deal">
+        <FirstDealCard
+          reduced={false}
+          guest={false}
+          sound={(fn) => siteSound.play(fn)}
+          onClosed={(_xp, choice) => {
+            // /start closes this answer on the server as a guest (the real XP) and skips its own awakening.
+            try {
+              sessionStorage.setItem(PENDING_KEY, choice)
+            } catch {
+              /* private mode: /start replays the deal */
+            }
+            saveState({ step: 'deal', startedAt: Date.now() })
+            navigate('/start')
+          }}
+        />
+        {closedIn != null && <p className="tw-closed"><ChronoIcon size={14} /> Closed in {closedIn.toFixed(1)} s</p>}
+      </div>
+    </FloorCard>
+  )
+}
+
+const BLITZ = {
+  title: 'LBO LEVERAGE SCENARIO',
+  data: 'Target EBITDA: ₹50.0M | Entry Multiple: 8.0x | Senior Debt: 4.5x EBITDA',
+  question: 'Calculate the Sponsor Equity Required:',
+  options: ['₹225.0M', '₹175.0M', '₹200.0M', '₹150.0M'],
+  // EV = 50 × 8 = 400; debt = 4.5 × 50 = 225; equity = 400 − 225 = 175.
+  answer: '₹175.0M',
+  why: 'Enterprise value ₹400.0M (₹50.0M × 8.0x) minus ₹225.0M of senior debt (4.5x) leaves ₹175.0M of sponsor equity.',
+}
+const BLITZ_SECONDS = 60
+
+function FloorTwo({ on }: { on: boolean }) {
+  const [state, setState] = useState<'idle' | 'run' | 'done'>('idle')
+  const [left, setLeft] = useState(BLITZ_SECONDS)
+  const [pick, setPick] = useState<string | null>(null)
+  useEffect(() => {
+    if (state !== 'run') return undefined
+    const end = performance.now() + left * 1000
+    const id = window.setInterval(() => {
+      const s = Math.max(0, (end - performance.now()) / 1000)
+      setLeft(s)
+      if (s <= 0) setState('done')
+    }, 100)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state])
+  const R = 26
+  const C = 2 * Math.PI * R
+  const answered = (o: string) => {
+    if (state !== 'run') return
+    setPick(o)
+    setState('done')
+    siteSound.play((s) => (o === BLITZ.answer ? s.correct(1) : s.wrong()))
+  }
+  return (
+    <FloorCard rank="associate" from="analyst" title="FLOOR 02 · ASSOCIATE" sub="BLITZ MODE // 60 SECONDS. EVERY ANSWER COUNTS." on={on}>
+      <div className="tw-blitz">
+        <div className="tw-blitz-head">
+          <span className="tw-tag">DEMO · NO XP</span>
+          <svg className="tw-ring" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label={`${Math.ceil(left)} seconds left`}>
+            <circle cx="32" cy="32" r={R} className="tw-ring-track" />
+            <circle cx="32" cy="32" r={R} className="tw-ring-bar" strokeDasharray={C} strokeDashoffset={C * (1 - left / BLITZ_SECONDS)} transform="rotate(-90 32 32)" />
+            <text x="32" y="37" textAnchor="middle" className="tw-ring-num">{Math.ceil(left)}</text>
+          </svg>
+        </div>
+        <p className="tw-blitz-title">{BLITZ.title}</p>
+        <p className="tw-blitz-data">{BLITZ.data}</p>
+        <p className="tw-blitz-q">{BLITZ.question}</p>
+        <div className="tw-blitz-options" role="group" aria-label="Answers">
+          {BLITZ.options.map((o) => (
+            <button
+              key={o}
+              type="button"
+              className={`tw-opt ${state === 'done' && o === BLITZ.answer ? 'is-right' : ''} ${pick === o && o !== BLITZ.answer ? 'is-wrong' : ''}`}
+              disabled={state !== 'run'}
+              onClick={() => answered(o)}
+            >
+              {o}
+              {state === 'done' && o === BLITZ.answer && <CheckIcon size={14} />}
+            </button>
+          ))}
+        </div>
+        {state === 'idle' && (
+          <button type="button" className="btn btn--primary btn--md tw-btn" onClick={() => setState('run')}>
+            <ChronoIcon size={16} /> START 60s
+          </button>
+        )}
+        {state === 'done' && (
+          <div className="tw-blitz-after" aria-live="polite">
+            <p>{pick === BLITZ.answer ? 'Right.' : pick ? 'Not quite.' : 'Time.'} {BLITZ.why}</p>
+            <p>
+              Blitz runs 60 seconds of these. <Link to="/start" className="tw-link">Play it in the app.</Link>
+            </p>
+          </div>
+        )}
+      </div>
+    </FloorCard>
+  )
+}
+
+function FloorThree({ on }: { on: boolean }) {
+  const { me } = useApp() as unknown as { me: { profile?: { points?: number } } | null }
+  const xp = me?.profile?.points ?? 0
+  return (
+    <FloorCard rank="vp" from="associate" title="FLOOR 03 · VICE PRESIDENT" sub="VAULT & RANK" on={on}>
+      <p className="tw-floor-line">Every deal you close stays in your Vault.</p>
+      <div className="tw-vault" aria-label="Vault preview">
+        <figure>
+          <svg viewBox="0 0 64 48" width="64" height="48" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden="true">
+            <path d="M10 6h44v36l-5-3-5 3-5-3-5 3-5-3-5 3-5-3-4 3z" /><path d="M18 16h28M18 24h20M18 32h24" />
+          </svg>
+          <figcaption>DEAL TICKET<br /><span>SPECIMEN</span></figcaption>
+        </figure>
+        <figure>
+          <svg viewBox="0 0 64 48" width="64" height="48" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden="true">
+            <path d="M18 10h28v28H18z" /><path d="M18 10l8-6h28l-8 6M46 38l8-6V4" /><path d="M24 30l6-8 5 5 6-10" />
+          </svg>
+          <figcaption>DEAL TOY<br /><span>SPECIMEN</span></figcaption>
+        </figure>
+        <figure>
+          <svg viewBox="0 0 64 48" width="64" height="48" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden="true">
+            <circle cx="32" cy="24" r="17" /><circle cx="32" cy="24" r="11" /><StarIcon size={12} x={26} y={18} />
+          </svg>
+          <figcaption>SEAL<br /><span>SPECIMEN</span></figcaption>
+        </figure>
+      </div>
+      <div className="tw-board" aria-label="Rank preview">
+        <p className="tw-board-row"><span>YOU</span><span>{xp.toLocaleString('en-IN')} XP</span></p>
+        <p className="tw-board-row tw-board-row--dim"><span>LEAGUE FORMING</span></p>
+      </div>
+    </FloorCard>
+  )
+}
+
+type PlanRow = { id: string; tier: string; interval: string; amount: number; currency: string }
+type TierRow = { id: string; name: string; features?: string[] | null }
+const CTA: Record<string, string> = { core: 'START CORE', pro: 'UPGRADE TO PRO', elite: 'GO ELITE' }
+
+function Plans() {
+  const navigate = useNavigate()
+  const { session } = useApp() as unknown as { session: unknown }
+  const { data } = usePlans() as { data: { tiers: TierRow[]; plans: PlanRow[] } | null }
+  const tiers = (data?.tiers ?? []).filter((t) => t.id in CTA)
+  if (!data) return <div className="tw-plans tw-plans--loading" aria-busy="true" />
+  return (
+    <div className="tw-plans">
+      {tiers.map((t) => {
+        const m = data.plans.find((p) => p.tier === t.id && p.interval === 'monthly')
+        const y = data.plans.find((p) => p.tier === t.id && p.interval === 'yearly')
+        if (!m) return null
+        const save = y ? Math.floor(((12 * m.amount - y.amount) / (12 * m.amount)) * 100) : 0
+        const pro = t.id === 'pro'
+        return (
+          <article key={t.id} className={`tw-plan glass ${pro ? 'tw-plan--pro' : ''}`} aria-labelledby={`tw-plan-${t.id}`}>
+            {pro && <span className="tw-plan-badge">RECOMMENDED</span>}
+            <h3 id={`tw-plan-${t.id}`} className="tw-plan-name">{t.name.toUpperCase()}</h3>
+            <p className="tw-plan-price"><span>{money(m.amount, m.currency)}</span> / mo</p>
+            {y && <p className="tw-plan-annual">Annual: {money(y.amount, y.currency)}{save > 0 ? ` (save ${save}%)` : ''}</p>}
+            {Boolean(t.features?.length) && (
+              <ul className="tw-plan-perks">
+                {t.features!.map((f) => <li key={f}><CheckIcon size={14} /> {f}</li>)}
+              </ul>
+            )}
+            <button
+              type="button"
+              className={`btn ${pro ? 'btn--primary' : 'btn--ghost'} btn--md tw-btn`}
+              onClick={() => navigate(session ? '/plans' : `/start?plan=${t.id}`)}
+            >
+              {CTA[t.id]}
+            </button>
+          </article>
+        )
+      })}
+    </div>
+  )
+}
+
+function Ticket({ played, nav }: { played: Played; nav: Nav }) {
+  const k = FIRST_DEAL_TICKET
+  return (
+    <div className="tw-printer" aria-label="Deal ticket">
+      <div className="tw-printer-slot" aria-hidden="true" />
+      <p className="tw-ticket">
+        {played
+          ? `DEAL #${k.number} // ${k.type} // ${k.value} · ${k.status} // ${played.seconds.toFixed(1)} S`
+          : `SAMPLE TICKET // DEAL #${k.number} // ${k.type} // ${k.value}`}
+      </p>
+      {!played && (
+        <button type="button" className="tw-link" onClick={() => nav.go('analyst')}>Play it on Floor 01</button>
+      )}
+    </div>
+  )
+}
+
+function Penthouse({ nav, played }: { nav: Nav; played: Played }) {
+  return (
+    <div className="tw-ph" id="tw-plans">
+      <p className="tw-kicker">PENTHOUSE · MANAGING DIRECTOR</p>
+      <h2 id="tw-plans-title" className="tw-ph-title" style={rankStyle('md')} tabIndex={-1}>START FREE. UPGRADE WHEN YOU&apos;RE WINNING.</h2>
+      <Plans />
+      <p className="tw-ph-free">
+        <Link to="/start" className="tw-link">Start free</Link>
+        <span> · Prices in Indian rupees. Payments by Razorpay. See the <Link className="tw-link" to="/subscription-terms">subscription terms</Link>.</span>
+      </p>
+      <Ticket played={played} nav={nav} />
+      <footer className="tw-foot">
+        <p>© {new Date().getFullYear()} {BRAND.name}. Practice problems for education; not investment advice.</p>
+        <LegalLinks />
+      </footer>
+    </div>
+  )
+}
+
+/* ---------- Poster mode: no canvas, no Lenis, no snap ---------- */
+
+const POSTER_ACTS: { id: ActId; img: number }[] = [
+  { id: 'reveal', img: 1 }, { id: 'dive', img: 2 }, { id: 'rooftop', img: 3 }, { id: 'analyst', img: 4 },
+  { id: 'associate', img: 5 }, { id: 'vp', img: 6 }, { id: 'penthouse', img: 7 },
+]
+
+function PosterLanding({ enter, played, setPlayed }: LandingProps) {
+  const [act, setAct] = useState<ActId>('reveal')
+  const refs = useRef<Partial<Record<ActId, HTMLElement | null>>>({})
+  useEffect(() => {
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => e.isIntersecting && setAct((e.target as HTMLElement).dataset.act as ActId))
+    }, { rootMargin: '-50% 0px -50% 0px' })
+    Object.values(refs.current).forEach((el) => el && io.observe(el))
+    return () => io.disconnect()
+  }, [])
+  const go = (id: ActId) => {
+    const target = id === 'skyline' ? 'reveal' : id
+    refs.current[target]?.scrollIntoView({ block: 'start' })
+  }
+  const nav: Nav = { go, enter }
+  return (
+    <div className="tw tw--poster">
+      <div className="tw-posters" aria-hidden="true">
+        {POSTER_ACTS.map((p) => (
+          <div key={p.id} className={`tw-poster ${act === p.id ? 'is-on' : ''}`} style={{ backgroundImage: `url(/tower/act-${p.img}.webp)` }} />
+        ))}
+      </div>
+      <a href="#tw-plans" className="tw-skip" onClick={(e) => { e.preventDefault(); go('penthouse'); document.getElementById('tw-plans-title')?.focus() }}>Skip to plans</a>
+      <NavPill nav={nav} act={act} />
+      <main id="main" tabIndex={-1} className="tw-sections">
+        <h1 className="visually-hidden">Vantaris: don't study finance. Do finance.</h1>
+        {POSTER_ACTS.map((p) => (
+          <section key={p.id} ref={(el) => { refs.current[p.id] = el }} data-act={p.id} className={`tw-sec tw-sec--${p.id}`}>
+            {p.id === 'reveal' && <Reveal nav={nav} />}
+            {p.id === 'dive' && <Dive />}
+            {p.id === 'rooftop' && <Rooftop />}
+            {p.id === 'analyst' && <FloorOne on setPlayed={setPlayed} />}
+            {p.id === 'associate' && <FloorTwo on />}
+            {p.id === 'vp' && <FloorThree on />}
+            {p.id === 'penthouse' && <Penthouse nav={nav} played={played} />}
+          </section>
+        ))}
+      </main>
+      <Hud ui={ACT_UI[act]} act={act} />
+    </div>
+  )
+}

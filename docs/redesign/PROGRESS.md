@@ -338,6 +338,29 @@ The `three` chunk is already a static import of `/app` and `/start` (ValeMini, V
 
 Token names in this repo: the prompt's `--ice` and `--peach` are `--prism-ice` and `--prism-peach`.
 
+## §2 Typography
+
+IBM Plex Mono 500/600 (`@fontsource`) is `--font-data` (and `--font-mono`) everywhere, including `/app` and `/start`; martian-mono is gone. Archivo Crown (`public/fonts/Archivo-Crown.ttf`, OFL) is loaded only by the 3D engraving. The tower tokens live in `tokens.css`; check-palette rejects them anywhere else.
+
+## §3–§6 Scene, camera, timeline, the 7 acts
+
+- `/` renders `src/landing/TowerLanding.tsx`. The 3D scene (`TowerScene`) is a lazy chunk: 51.5 KB gzip, not initial.
+- Tower: 600 m in three setbacks (50/48/46), crown 570–600 with a 16 m south portal, brushed band with the VANTARIS engraving, terrace with a glass railing, an elevator on its rail, and rooms at floors 150/300/450.
+- City: 4820 instances in 4 families (seed 2026, a 29° grid). The tallest family is capped near the tower so the 600 m reads first.
+- Lighting: a river reflector, a sky in 3 states that follows the camera, FogExp2 0.00045, and a frozen cube camera (3 renders) shared with the river fallback. Bloom, Noise, Vignette and ACES tone mapping.
+- Vales: four builds, wider shoulders as rank rises, and less movement as rank rises.
+- Camera follows A3; timeline follows A1, A2 and the act texts verbatim.
+- Initial gzip JS after this step: `/app` 577.8 KB, `/start` 595.1 KB, `/` 600.7 KB. That is −0.4 % on both app routes.
+- The production CSP has no `unsafe-eval`, so troika (drei `Text`) cannot rebuild its worker. The VANTARIS engraving is therefore a canvas texture drawn with Archivo Crown.
+- KF5 lenses: 50 / 35 / 28 mm, not 85 / 50 / 40. Vale is a chrome pebble about 1.7 m wide, and at 85 mm only his visor filled the frame.
+- The rooftop trio stands at ±4.5 m, not ±6: at ±6 the outer two leave the 100 mm frame at KF4. The MD moves to his x = 6 KF5 mark while the camera is down on the rail.
+- Act 7 framing: a lens shift (`setViewOffset`) puts the MD on the left of wide screens and high on portrait screens, where the floors also ride high. The KF5 position itself is unchanged.
+- The tower's liquid-glass filter is its own (`#vt-liquid-tower`, scale 18), so the app keeps its 38.
+- Each Vale wears its own desk outfit, in the outfit's existing colours. Postures come from body build and lean only: there are no hands or feet to pose. The shared `valeOutfit` store is left empty on the landing.
+- Mobile and low-power devices get a plain-glass elevator cabin instead of transmission. PerformanceMonitor degrades in order: bloom, then reflector, then DPR 1, then poster.
+- The second `<canvas>` on the page is the app-wide `MetalBurst` overlay. It is a 2D canvas, idle at rest, and fires when the first deal is answered correctly. It is not a second WebGL context.
+- The dev `?t=` jump (only when `VITE_DEV_ROUTES=1`) lands on the timeline's own label scroll position.
+
 ## Décisions prises par défaut
 
 - The first deal on Floor 01 keeps the existing landing → `/start` handoff (graded on the page, closed on the server by `/start` for the real XP, `PENDING_KEY`). Signing in as a guest on the landing itself would make the router (`Gate`) leave `/` for `/start` mid-scroll, and changing the router's app logic is out of scope.

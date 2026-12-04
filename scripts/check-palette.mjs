@@ -79,6 +79,13 @@ for (const file of walk(ROOT)) {
   });
 }
 
+// The landing's 3D code reads every colour from tokens.css (readTokenColor): no hex at all in src/landing.
+for (const file of walk(join(ROOT, 'landing'))) {
+  readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+    for (const m of line.matchAll(HEX)) problems.push(`${relative(process.cwd(), file)}:${i + 1}  ${m[0]}  (hex in src/landing: use a token)`);
+  });
+}
+
 // The copper of the act 1 sunset stays in the sky: tokens.css and the city's materials only.
 const SUNSET_OK = new Set([TOKENS, 'landing/cityMaterials.ts']);
 for (const file of walk(ROOT)) {
