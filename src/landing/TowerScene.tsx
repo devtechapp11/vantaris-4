@@ -4,6 +4,7 @@ import { Environment, Lightformer, MeshReflectorMaterial, PerformanceMonitor } f
 import { Bloom, EffectComposer, Noise, ToneMapping, Vignette } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
+import { preloadOutfits } from '../vale/outfits/outfitRegistry'
 import {
   createBuildingGeometry, createBuildingMaterial, createSkyGeometry, createSkyMaterial,
   readCityPalette, readSkyPalette, readSunColor, readTokenColor,
@@ -239,18 +240,27 @@ function ReflectedTower({ lowPower, reduced, rt }: { lowPower: boolean; reduced:
 function Ready({ onReady, capture }: { onReady: () => void; capture: boolean }) {
   const { gl, scene, camera } = useThree()
   const frames = useRef(-1)
+  // A still must show the desk outfits, which load lazily: capture waits for them, then a few more frames.
+  const settle = capture ? 12 : 3
   useEffect(() => {
-    try {
-      gl.compile(scene, camera)
-    } catch {
-      /* best effort: the first frames compile what is left */
+    let gone = false
+    void (capture ? preloadOutfits() : Promise.resolve()).then(() => {
+      if (gone) return
+      try {
+        gl.compile(scene, camera)
+      } catch {
+        /* best effort: the first frames compile what is left */
+      }
+      frames.current = 0
+    })
+    return () => {
+      gone = true
     }
-    frames.current = 0
-  }, [gl, scene, camera])
+  }, [gl, scene, camera, capture])
   useFrame(() => {
-    if (frames.current < 0 || frames.current > 3) return
+    if (frames.current < 0 || frames.current > settle) return
     frames.current += 1
-    if (frames.current === 3) {
+    if (frames.current === settle) {
       onReady()
       if (capture) window.__towerReady = true
     }

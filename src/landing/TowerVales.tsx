@@ -138,7 +138,7 @@ export default function TowerVales({ reduced, lowPower }: { reduced: boolean; lo
   useEffect(() => {
     valeOutfit.set(null) // each Vale here wears its own desk; the shared store stays empty
     preloadOutfits()
-    valeRig.tapMode = 'touch' // zero gold on the landing
+    valeRig.tapMode = 'touch' // the landing keeps its cool palette: no warm tap accent
     return () => {
       valeRig.eyes = 1
     }

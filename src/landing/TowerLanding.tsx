@@ -99,8 +99,11 @@ export default function TowerLanding() {
   const navigate = useNavigate()
   const { session } = useApp() as unknown as { session: unknown }
   ;(useMeta as (o: { path: string; description: string }) => void)({ path: '/', description: 'The gamified elite finance & M&A training grounds. Climb the tower, close the deals.' })
+  // Runs after useMeta's effect: the landing's title uses an em dash, the app's default a colon.
   useEffect(() => {
-    document.title = `${BRAND.name} — Don't study finance. Do finance.`
+    const title = `${BRAND.name} — Don't study finance. Do finance.`
+    document.title = title
+    for (const sel of ['meta[property="og:title"]', 'meta[name="twitter:title"]']) document.head.querySelector(sel)?.setAttribute('content', title)
   }, [])
 
   useEffect(() => {
