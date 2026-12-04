@@ -278,8 +278,7 @@ def export(path, join=True):
 def vale_materials():
     MATS.clear()
     material("chrome", token("--chrome-200"), metallic=1.0, roughness=0.04, clearcoat=1.0)
-    material("visor", token("--void"), roughness=0.92)
-    material("eyes", token("--window-1"), roughness=0.3, emission=token("--window-1"), strength=4.0)
+    material("screen", token("--sky-2"), roughness=0.2, emission=token("--sky-2"), strength=1.5)
     material("shirt", token("--fabric-oxford"), roughness=0.82)
     material("jacket", token("--fabric-md"), roughness=0.86)
     material("vest", token("--fabric-md"), roughness=0.8)
@@ -309,7 +308,6 @@ TORSO = [
     (1.485, 0.120, 0.072, -0.004, 2.2),
     (1.515, 0.064, 0.058, 0.000, 2.0),
 ]
-HEAD = (0.0, 1.725, 0.005)
 SHOULDER_Y = 1.405
 
 
@@ -372,31 +370,9 @@ def build_vale(desk, pose):
     if jacket:
         bpy.data.materials["jacket"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = token(jacket)
 
-    # ---- head: helmet shell, visor band, eyes, ear pods, neck
-    link(finish(ellipsoid("helmet", HEAD, (0.132, 0.158, 0.148)), subsurf=1), "chrome")
-    bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=40, radius=1.0)
-    keep = []
-    for f in bm.faces:
-        c = f.calc_center_median()  # Blender: front is −y
-        if c.y < -0.2 and -0.42 < c.z < 0.4 and abs(c.x) < 0.9:
-            keep.append(f)
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f not in keep], context="FACES")
-    bmesh.ops.scale(bm, vec=Vector((0.1345, 0.1505, 0.1605)), verts=bm.verts)
-    bmesh.ops.translate(bm, vec=bl(HEAD), verts=bm.verts)
-    visor = mesh_object("visor", bm)
-    sol = visor.modifiers.new("solid", "SOLIDIFY")
-    sol.thickness = 0.006
-    sol.offset = 1
-    link(finish(visor, subsurf=1), "visor")
-    for sx in (-1, 1):
-        ex = sx * 0.047
-        ez = HEAD[2] + 0.1505 * math.sqrt(max(0.0, 1 - (ex / 0.1345) ** 2)) + 0.007
-        e = ellipsoid(f"eye{sx}", (ex, HEAD[1] + 0.006, ez), (0.022, 0.03, 0.008), seg=20, rings=12)
-        link(finish(e, subsurf=1), "eyes")
-        pod = loft(f"pod{sx}", [(sx * 0.125, HEAD[1], HEAD[2]), (sx * 0.147, HEAD[1], HEAD[2])], [0.042, 0.036], hint=(0, 0, 1), seg=24)
-        link(finish(pod, subsurf=1, bevel=0.004), "chrome")
-    link(finish(loft("neck", [(0, 1.47, 0.0), (0, 1.58, 0.008), (0, 1.63, 0.012)], [0.05, 0.047, 0.05], seg=20)), "chrome")
+    # ---- neck only: the head is the app's own Vale (src/vale/valeShape.ts), mounted on it at runtime so the
+    # face (pebble, visor band, eyes) is the very same shape and shader as in /app and /start
+    link(finish(loft("neck", [(0, 1.47, 0.0), (0, 1.58, 0.008), (0, 1.66, 0.012)], [0.05, 0.047, 0.044], seg=20)), "chrome")
 
     # ---- torso (the shirt) and hips (trousers)
     link(finish(torso_shell("shirt_torso", w, 0.0, 0.86, 1.515)), "shirt")
@@ -429,10 +405,22 @@ def build_vale(desk, pose):
         wrist = Vector(W)
         palm_end = wrist + d * 0.085
         tip = wrist + d * 0.165
-        link(finish(loft(f"hand{key}", [tuple(wrist), tuple(wrist + d * 0.03), tuple(palm_end), tuple(tip)],
-                         [(0.024, 0.034), (0.026, 0.044), (0.022, 0.046), (0.012, 0.028)], hint=(side, 0, 0), seg=18, power=2.2)), "chrome")
-        thumb0 = wrist + d * 0.035 + Vector((0, 0, 0.03))
-        link(finish(loft(f"thumb{key}", [tuple(thumb0), tuple(thumb0 + d * 0.05 + Vector((0, 0, 0.012)))], [0.013, 0.01], seg=12)), "chrome")
+        link(finish(loft(f"hand{key}", [tuple(wrist), tuple(wrist + d * 0.03), tuple(palm_end)],
+                         [(0.024, 0.034), (0.026, 0.044), (0.023, 0.046)], hint=(side, 0, 0), seg=18, power=2.4)), "chrome")
+        # four fingers across the palm's width, two phalanges each, curling slightly toward the palm (−side x)
+        lat = d.cross(Vector((side, 0, 0)))
+        if lat.length < 1e-3:
+            lat = Vector((0, 0, 1))
+        lat.normalize()
+        curl = Vector((-side, 0, 0))
+        for o, ln in ((-0.03, 0.062), (-0.01, 0.074), (0.01, 0.078), (0.03, 0.068)):
+            f0 = palm_end - d * 0.006 + lat * o
+            f1 = f0 + d * ln * 0.55 + curl * 0.006
+            f2 = f1 + d * ln * 0.45 + curl * 0.014
+            link(finish(loft(f"finger{key}{o}", [tuple(f0), tuple(f1), tuple(f2)], [0.0105, 0.0095, 0.0075], seg=10)), "chrome")
+        thumb0 = wrist + d * 0.035 + lat * 0.034
+        thumb1 = thumb0 + d * 0.035 + lat * 0.018 + curl * 0.006
+        link(finish(loft(f"thumb{key}", [tuple(thumb0), tuple(thumb1), tuple(thumb1 + d * 0.03 + curl * 0.012)], [0.0125, 0.011, 0.0085], seg=12)), "chrome")
         if sleeves:
             cuff_at = lerp(E, W, 0.86)
             fab = "jacket"
@@ -453,10 +441,12 @@ def build_vale(desk, pose):
             face = Vector(at) + Vector((side * 0.0, 0.0, 0.0))
             link(finish(loft("watchface", [tuple(face + Vector((side * 0.036, 0, 0))), tuple(face + Vector((side * 0.05, 0, 0)))], [0.019, 0.019], seg=20), subsurf=0), "chrome")
         if desk == "analyst" and key == "R":
-            c = (W[0] + d.x * 0.08, W[1] + 0.03, W[2] + d.z * 0.08 + 0.03)
-            link(finish(loft("cup", [(c[0], c[1] - 0.06, c[2]), (c[0], c[1] + 0.06, c[2])], [0.031, 0.039], seg=24), subsurf=0, bevel=0.004), "light")
-            link(finish(loft("lid", [(c[0], c[1] + 0.06, c[2]), (c[0], c[1] + 0.074, c[2])], [0.041, 0.036], seg=24), subsurf=0, bevel=0.003), "dark")
-            link(finish(loft("sleeveband", [(c[0], c[1] - 0.02, c[2]), (c[0], c[1] + 0.025, c[2])], [0.037, 0.038], seg=24, caps=(False, False)), subsurf=0), "dark")
+            # a trading tablet resting on the fingers, screen tilted up toward the visor
+            a = 2.25
+            n = Vector((0, -math.sin(a), math.cos(a)))
+            c = Vector(W) + d * 0.075 + Vector((side * -0.06, 0.012, 0.0)) - n * 0.012
+            link(finish(box("tablet", tuple(c), (0.24, 0.165, 0.009), rot=(a, 0, 0)), subsurf=0, bevel=0.004), "dark")
+            link(finish(box("tabletscreen", tuple(c + n * 0.0048), (0.222, 0.147, 0.001), rot=(a, 0, 0)), subsurf=0), "screen")
 
     # ---- shirt collar (and tie)
     collar_open = not tie
@@ -588,6 +578,7 @@ def build_cabin():
     material("ceiling", token("--window-1"), emission=token("--window-1"), strength=1.0)
     material("panel", token("--void-2"), metallic=0.3, roughness=0.15, clearcoat=1.0)
     material("floor", token("--void-2"), metallic=0.3, roughness=0.1)
+    material("led", token("--window-1"), emission=token("--window-1"), strength=3.0)
     W, H, D = 3.0, 3.2, 3.0
     # glass: front and both sides (thin slabs), rounded front corners
     link(finish(box("gF", (0, H / 2, D / 2), (W - 0.12, H - 0.2, 0.02)), subsurf=0), "glass")
@@ -605,9 +596,21 @@ def build_cabin():
         link(finish(loft(f"railS{s}", [(s * (W / 2 - 0.1), 1.0, D / 2 - 0.1), (s * (W / 2 - 0.1), 1.0, -D / 2 + 0.3)], [0.02, 0.02], seg=12), subsurf=0), "chrome")
     # light ceiling: a lit panel inside a recessed frame
     link(finish(box("ceil", (0, H - 0.11, 0), (W - 0.4, 0.02, D - 0.4)), subsurf=0), "ceiling")
+    # cold-white LED band around the ceiling, and thin brushed mullions halving each glass side
+    for z in (-D / 2 + 0.12, D / 2 - 0.12):
+        link(finish(box(f"ledX{z}", (0, H - 0.13, z), (W - 0.2, 0.025, 0.03)), subsurf=0), "led")
+    for x in (-W / 2 + 0.12, W / 2 - 0.12):
+        link(finish(box(f"ledZ{x}", (x, H - 0.13, 0), (0.03, 0.025, D - 0.2)), subsurf=0), "led")
+    for s in (-1, 1):
+        link(finish(box(f"mullS{s}", (s * W / 2, H / 2, 0.2), (0.035, H - 0.1, 0.035)), subsurf=0, bevel=0.006), "chrome")
+    link(finish(box("transom", (0, 0.42, D / 2), (W, 0.035, 0.035)), subsurf=0, bevel=0.006), "chrome")
     # back wall (toward the rail): dark glass with a control panel
     link(finish(box("back", (0, H / 2, -D / 2 + 0.03), (W, H, 0.06)), subsurf=0, bevel=0.01), "panel")
     link(finish(box("controls", (W / 2 - 0.45, 1.25, -D / 2 + 0.08), (0.3, 0.46, 0.03)), subsurf=0, bevel=0.008), "chrome")
+    # the floor indicator above the controls (lit strip) and the call buttons
+    link(finish(box("indicator", (W / 2 - 0.45, 1.62, -D / 2 + 0.09), (0.24, 0.05, 0.01)), subsurf=0), "led")
+    for k in range(4):
+        link(finish(loft(f"btn{k}", [(W / 2 - 0.45, 1.13 + k * 0.08, -D / 2 + 0.095), (W / 2 - 0.45, 1.13 + k * 0.08, -D / 2 + 0.105)], [0.017, 0.017], seg=14), subsurf=0), "panel")
     link(finish(box("arm", (0, H / 2, -D / 2 - 0.45), (0.3, H * 0.7, 0.9)), subsurf=0, bevel=0.02), "chrome")
     export(os.path.join(OUT, "elevator-cabin.glb"))
 

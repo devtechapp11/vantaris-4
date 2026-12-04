@@ -22,7 +22,8 @@
     "postbuild": "node scripts/check-dist.mjs",
     "check:dist": "node scripts/check-dist.mjs",
     "build:qa": "QA_BASE=/ vite build --mode demo --outDir dist-qa",
-    "shots": "node scripts/shots.mjs"
+    "shots": "node scripts/shots.mjs",
+    "check:camera": "node scripts/check-camera.mjs"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.0",

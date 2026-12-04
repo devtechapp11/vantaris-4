@@ -4,10 +4,12 @@ import { useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
 import { readTokenColor } from './cityMaterials'
 import { towerState } from './towerTimeline'
+import { makeValeBody, makeValeMaterial, type ValeUniforms } from '../vale/valeShape'
 
 /**
- * Vale for the landing: one modelled figure per desk (public/models, built by scripts/build-3d-assets.mjs;
- * 1 unit = 1 m, feet at y = 0, facing +z). Separate from the app's pebble Vale (src/vale).
+ * Vale for the landing: one modelled body per desk (public/models, built by scripts/build-3d-assets.mjs;
+ * 1 unit = 1 m, feet at y = 0, facing +z), wearing the app's own head: the chrome pebble of src/vale with its
+ * painted visor band and eyes (makeValeBody / makeValeMaterial), so the face is exactly the mascot's.
  *
  * Each GLB holds one mesh per material, named after it; the materials are rebuilt here from tokens.css so
  * the palette has one source. Nodes keep their matrices: quantised meshes carry their scale and offset there.
@@ -37,7 +39,7 @@ function material(name: string) {
   if (!m) {
     const c = readTokenColor
     if (name === 'chrome') m = new THREE.MeshPhysicalMaterial({ color: c('--chrome-100'), metalness: 1, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 })
-    else if (name === 'visor') m = new THREE.MeshPhysicalMaterial({ color: c('--void'), roughness: 0.92, metalness: 0, clearcoat: 0.25, clearcoatRoughness: 0.5 })
+    else if (name === 'screen') m = new THREE.MeshStandardMaterial({ color: c('--void'), emissive: c('--sky-2'), emissiveIntensity: 1.6, roughness: 0.15 })
     else if (name === 'dark') m = new THREE.MeshStandardMaterial({ color: c('--void-2'), roughness: 0.45, metalness: 0.25 })
     else if (name === 'light') m = new THREE.MeshStandardMaterial({ color: c('--window-1'), roughness: 0.55 })
     else {
@@ -48,6 +50,12 @@ function material(name: string) {
   }
   return m
 }
+
+/** The pebble head on the neck: the app's unit pebble (2 × 2.26 units), scaled to a 32 cm wide head. Its tip
+ *  (VALE_TIP × scale, at 1.55 m) sinks into the neck, whose top is at 1.66 m in the GLB. */
+const HEAD = { y: 1.767, z: 0.012, scale: 0.16 }
+let headGeometry: THREE.BufferGeometry | null = null
+const head = () => (headGeometry ??= makeValeBody('low'))
 
 type Part = { name: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }
 
@@ -81,12 +89,14 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
     return out
   }, [scene])
   const cloth = CLOTH[desk]
-  const eyeBase = useMemo(() => readTokenColor('--window-1').multiplyScalar(3.2), [])
-  // each figure owns its eye material, so one Vale's eyes can light alone
-  const eyeMat = useMemo(() => new THREE.MeshBasicMaterial({ color: eyeBase.clone(), toneMapped: false }), [eyeBase])
-  useEffect(() => () => eyeMat.dispose(), [eyeMat])
+  // each figure owns its head material (one shared program), so one Vale's eyes can light or blink alone
+  const headMat = useMemo(() => {
+    const m = makeValeMaterial()
+    ;(m.userData.u as ValeUniforms).uDistort.value = 0.025
+    return m
+  }, [])
+  useEffect(() => () => headMat.dispose(), [headMat])
   const pick = (name: string): THREE.Material => {
-    if (name === 'eyes') return eyeMat
     if (name === 'shirt') return material(`cloth:${cloth.shirt}`)
     if (name === 'jacket' || name === 'vest') return material(`cloth:${cloth.jacket}`)
     if (name === 'trousers') return material(`cloth:${cloth.trousers}`)
@@ -94,7 +104,7 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
   }
   const root = useRef<THREE.Group>(null)
   const sway = useRef<THREE.Group>(null)
-  const next = useRef({ at: 0, target: 0 })
+  const next = useRef({ at: 0, target: 0, blinkAt: 2 + Math.random() * 3 })
   const at = useMemo(() => new THREE.Vector3(), [])
   useFrame((state) => {
     // the Vales stand 150 m apart inside the tower: draw only the one(s) the camera is near
@@ -103,12 +113,20 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
       const t = towerState.t
       root.current.visible = t >= range[0] && t <= range[1] && state.camera.position.distanceTo(at) < 90
     }
-    if (eyes) eyeMat.color.copy(eyeBase).multiplyScalar(0.08 + 0.92 * eyes.current)
+    const u = headMat.userData.u as ValeUniforms
+    const t = state.clock.elapsedTime
+    const n = next.current
+    u.uTime.value = t
+    u.uEyeGlow.value = eyes ? 0.08 + 0.92 * eyes.current : 1
+    // the app's blink: a 160 ms close-open every few seconds
+    if (!reduced && t > n.blinkAt) {
+      const k = (t - n.blinkAt) / 0.16
+      u.uEyeOpen.value = k < 1 ? Math.abs(1 - 2 * k) : 1
+      if (k >= 1) n.blinkAt = t + 3 + Math.random() * 4
+    }
     const g = sway.current
     if (!g || reduced) return
     const b = SWAY[desk]
-    const t = state.clock.elapsedTime
-    const n = next.current
     if (t >= n.at) {
       n.target = b.amp * (Math.random() * 2 - 1)
       n.at = t + b.every * (0.8 + Math.random() * 0.4)
@@ -121,6 +139,7 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
         {parts.map((p, i) => (
           <mesh key={i} geometry={p.geometry} material={pick(p.name)} matrix={p.matrix} matrixAutoUpdate={false} />
         ))}
+        <mesh geometry={head()} material={headMat} position={[0, HEAD.y, HEAD.z]} scale={HEAD.scale} />
       </group>
     </group>
   )

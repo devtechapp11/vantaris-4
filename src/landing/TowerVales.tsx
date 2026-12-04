@@ -54,10 +54,10 @@ export default function TowerVales({ reduced }: { reduced: boolean }) {
   return (
     <group>
       {/* seen from behind, +x is screen-left: Analyst left, MD right */}
-      <ValeFigure desk="analyst" position={[ROOF_VALES.x, roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
-      <ValeFigure desk="associate" position={[0, roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
-      <ValeFigure desk="md" pose="rooftop" position={[-ROOF_VALES.x, roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
-      <ShadowWhile from={0.16} to={0.34} position={[0, roof + 0.012, ROOF_VALES.z]} scale={[6.5, 2.4]} />
+      <ValeFigure desk="analyst" position={[ROOF_VALES.xs[2], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
+      <ValeFigure desk="associate" position={[ROOF_VALES.xs[1], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
+      <ValeFigure desk="md" pose="rooftop" position={[ROOF_VALES.xs[0], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
+      <ShadowWhile from={0.16} to={0.34} position={[ROOF_VALES.xs[1], roof + 0.012, ROOF_VALES.z]} scale={[6.5, 2.4]} />
       {floors.map((f) => (
         <group key={f.desk}>
           <ValeFigure desk={f.desk} position={[2, f.y, faceAt(f.y) - 2]} rotation={[0, -0.12, 0]} reduced={reduced} />
@@ -65,6 +65,8 @@ export default function TowerVales({ reduced }: { reduced: boolean }) {
         </group>
       ))}
       <ValeFigure desk="md" pose="penthouse" position={[...PENTHOUSE.md]} rotation={[0, Math.PI, 0]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} />
+      {/* his reflection in the polished floor: the same figure mirrored under it (the slab is hollow, 2.2 m) */}
+      <ValeFigure desk="md" pose="penthouse" position={[...PENTHOUSE.md]} rotation={[0, Math.PI, 0]} scale={[1, -1, 1]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} />
       <ShadowWhile from={0.8} to={1.01} position={[PENTHOUSE.md[0], PENTHOUSE.y + 0.012, PENTHOUSE.md[2]]} scale={2.8} />
     </group>
   )

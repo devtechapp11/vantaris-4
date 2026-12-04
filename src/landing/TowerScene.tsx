@@ -21,23 +21,46 @@ export type SceneMode = 'live' | 'dev' | 'capture'
 
 const FOG_DENSITY = 0.00045
 
-/** Fog colour per sky state: sunset → blue hour → blue night (FogExp2 and the city's shader share it). */
+/** Haze colour per sky state: sunset twilight → blue hour → the night's deep blue halo (FogExp2 and the city's
+ *  shaders share it; at night it stays --sky-1, so far towers fade into blue, never into grey). */
 function useFogColors() {
-  return useMemo(() => [readTokenColor('--sky-sunset'), readTokenColor('--sky-1'), readTokenColor('--void-2')], [])
+  return useMemo(() => [readTokenColor('--sky-sunset'), readTokenColor('--sky-1'), readTokenColor('--sky-1')], [])
 }
 function mix3(out: THREE.Color, c: THREE.Color[], s: number) {
   return s < 1 ? out.copy(c[0]!).lerp(c[1]!, s) : out.copy(c[1]!).lerp(c[2]!, Math.min(1, s - 1))
 }
 
+/** Camera inertia (1/s): on top of the scroll scrub, it rounds off wheel steps without visible lag. */
+const CAM_DAMP = 9
+
 function CameraDriver({ reduced }: { reduced: boolean }) {
   const { camera, size } = useThree()
   const sample = useMemo<CameraSample>(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, onRail: false }), [])
+  const eased = useMemo(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50 }), [])
   const last = useRef({ t: -1, crashed: false, cabin: 0 })
   useFrame((state, dt) => {
     const cam = camera as THREE.PerspectiveCamera
     const t = towerState.t
     const aspect = size.width / Math.max(1, size.height)
     sampleCamera(t, towerState.crash, aspect, sample)
+    const l = last.current
+    const crossed = (at: number) => (l.t < at) !== (t < at)
+    const cut = l.t >= 0 && (crossed(ROOF_CUT_AT) || crossed(PENT_CUT_AT))
+    // snap on a hard cut (easing across it would fly through the tower), on the first frame and in captures
+    if (reduced || l.t < 0 || cut) {
+      eased.pos.copy(sample.pos)
+      eased.target.copy(sample.target)
+      eased.fov = sample.fov
+    } else {
+      const d = Math.min(dt, 0.1)
+      const e = (a: number, b: number) => THREE.MathUtils.damp(a, b, CAM_DAMP, d)
+      eased.pos.set(e(eased.pos.x, sample.pos.x), e(eased.pos.y, sample.pos.y), e(eased.pos.z, sample.pos.z))
+      eased.target.set(e(eased.target.x, sample.target.x), e(eased.target.y, sample.target.y), e(eased.target.z, sample.target.z))
+      eased.fov = e(eased.fov, sample.fov)
+    }
+    sample.pos.copy(eased.pos)
+    sample.target.copy(eased.target)
+    sample.fov = eased.fov
     cam.position.copy(sample.pos)
     cam.lookAt(sample.target)
     const shake = rooftopShake(t, state.clock.elapsedTime, reduced)
@@ -65,9 +88,7 @@ function CameraDriver({ reduced }: { reduced: boolean }) {
     towerLive.cabinSpeed = dt > 0 ? Math.abs(y - towerLive.cabinY) / dt : 0
     towerLive.cabinY = y
     towerLive.camY = cam.position.y
-    const l = last.current
-    const crossed = (at: number) => (l.t < at) !== (t < at)
-    if (l.t >= 0 && (crossed(ROOF_CUT_AT) || crossed(PENT_CUT_AT))) cutBus.emit()
+    if (cut) cutBus.emit()
     l.t = t
   })
   return null
