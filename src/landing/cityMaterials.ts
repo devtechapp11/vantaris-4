@@ -2,8 +2,9 @@ import * as THREE from 'three'
 
 /**
  * The landing's sky, procedural city and river: no textures, everything computed in GLSL ES 3.00 (WebGL2,
- * gl_InstanceID). Colours are read from tokens.css (no hex in the 3D code). The renderer uses a logarithmic
- * depth buffer, so these ShaderMaterials include the logdepthbuf chunks.
+ * gl_InstanceID). Colours are read from tokens.css (no hex in the 3D code). The logdepthbuf chunks stay in
+ * these ShaderMaterials (they compile to nothing with the standard depth buffer the landing now uses: no
+ * gl_FragDepth, so the GPU's early depth test skips every hidden fragment of these heavy shaders).
  *
  * One light, held for the whole descent: golden hour over New York. The sun stands ~7° above the south-west
  * horizon. `skyColor(dir)` is the single description of that sky; the dome draws it, the city's glass and the

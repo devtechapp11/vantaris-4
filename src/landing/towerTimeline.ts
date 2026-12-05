@@ -36,7 +36,7 @@ export const towerState = {
 if (import.meta.env.DEV || import.meta.env.VITE_DEV_ROUTES === '1') (globalThis as { __towerState?: typeof towerState }).__towerState = towerState
 
 export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor: Floor | null) => void) {
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches // the crash zoom: instant
   const tl = gsap.timeline({ defaults: { ease: 'none' } })
   ACTS.forEach((a) => tl.addLabel(a.id, a.at))
   tl.to(towerState, { t: 1, duration: 1 }, 0)
@@ -48,8 +48,9 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
     end: 'bottom bottom',
     animation: tl,
     // No snap, ever: the scroll is continuous and every step moves the camera (no plateau holds it still).
-    // 0.35 s of scrub: the image answers the first millimetre of a trackpad and still lands softly.
-    scrub: reduced ? true : 0.35,
+    // scrub: true, zero delay: t IS the (Lenis-smoothed) scroll position, to the pixel. A timed scrub on top of
+    // Lenis was a second smoothing layer, and the image trailed the finger.
+    scrub: true,
     onUpdate: () => {
       const past = towerState.t >= CRASH_AT
       if (past !== crashed) {

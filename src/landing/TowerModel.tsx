@@ -383,7 +383,6 @@ function Elevator({ m }: { m: Mats }) {
   const weight = useRef<THREE.Mesh>(null)
   const cables = useRef<THREE.Group>(null)
   const weightCable = useRef<THREE.Mesh>(null)
-  const warm = useMemo(() => readTokenColor('--sun-key'), [])
   const ties = useMemo(() => {
     const out: THREE.Matrix4[] = []
     const q = new THREE.Quaternion()
@@ -427,11 +426,23 @@ function Elevator({ m }: { m: Mats }) {
       <group ref={cabin} position={[CABIN.x, FLOOR_Y['01'], CABIN.z]}>
         <ModelParts url="/models/elevator-cabin.glb" materials={{ glass: m.cabin, chrome: m.brushed, ceiling: m.softPanel, panel: m.darkGlass, floor: m.stone, led: m.cove }} />
         <mesh position={[w / 2 - 0.45, 1.25, -d / 2 + 0.1]} material={m.chartScreen}><planeGeometry args={[0.26, 0.4]} /></mesh>
-        {/* the cabin's own soft light: its interior reads as lit against the facade (always on: a constant light count) */}
-        <pointLight position={[0, CABIN.h - 0.5, 0.2]} color={warm} intensity={9} distance={6} decay={2} />
       </group>
     </group>
   )
+}
+
+/**
+ * The cabin's own soft light: its interior reads as lit against the facade. Outside <Near> (which hides the
+ * elevator while the camera is far): a light that appears changes the light count, and every material in the
+ * scene recompiled at the moment the camera came near the tower, mid-scroll.
+ */
+function CabinLight() {
+  const light = useRef<THREE.PointLight>(null)
+  const warm = useMemo(() => readTokenColor('--sun-key'), [])
+  useFrame(() => {
+    if (light.current) light.current.position.y = towerLive.cabinY + CABIN.h - 0.5
+  })
+  return <pointLight ref={light} position={[CABIN.x, FLOOR_Y['01'] + CABIN.h - 0.5, CABIN.z + 0.2]} color={warm} intensity={9} distance={6} decay={2} />
 }
 
 /**
@@ -445,7 +456,8 @@ function FloorKey() {
   const color = useMemo(() => readTokenColor('--sun-key'), [])
   useFrame(() => {
     const y = towerLive.cabinY
-    const v = VOLUMES.find((x) => y >= x.y0 - 1 && y < x.y1) ?? VOLUMES[2]!
+    let v = VOLUMES[2]!
+    for (const x of VOLUMES) if (y >= x.y0 - 1 && y < x.y1) { v = x; break }
     // on the rooftop (the cabin is not on the rail) it lights the trio's backs from above the camera; in the
     // penthouse it parks far below, out of reach: behind the MD it would put a hot spot on his chrome
     if (towerState.t > ROOF_LIGHT[0] && towerState.t < ROOF_LIGHT[1]) key.current?.position.set(-9.5, 576, 13)
@@ -595,6 +607,7 @@ export default function TowerModel({ envMap, lowPower }: { envMap: THREE.Texture
       <Crown m={m} />
       <Penthouse m={m} />
       <Near><Elevator m={m} /></Near>
+      <CabinLight />
       <FloorKey />
     </group>
   )

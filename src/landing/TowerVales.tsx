@@ -1,7 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { ContactShadows } from '@react-three/drei'
-import type * as THREE from 'three'
+import * as THREE from 'three'
 import { FLOOR_Y, PENTHOUSE, ROOF_VALES } from './towerCamera'
 import { VOLUMES } from './TowerModel'
 import { towerState } from './towerTimeline'
@@ -29,21 +28,32 @@ export function touchVale(at: THREE.Vector3) {
 }
 
 /**
- * A contact shadow that exists only while its scene is on screen (t in [from, to]). A ContactShadows pass
- * re-renders the scene from below; rendering it for a few frames once, then keeping the texture, makes it free.
+ * The soft contact shadow under a Vale's feet: an ellipse of --void, dense at the centre, gone at the rim.
+ * Static, built once: a ContactShadows pass mounted when a scene came into range created render targets and
+ * compiled its depth and blur shaders mid-scroll (a hitch at each arrival), for a figure that barely moves.
  */
-function ShadowWhile({ from, to, ...props }: { from: number; to: number } & Parameters<typeof ContactShadows>[0]) {
-  const [on, setOn] = useState(false)
-  const last = useRef(false)
-  useFrame(() => {
-    const now = towerState.t >= from && towerState.t <= to
-    if (now !== last.current) {
-      last.current = now
-      setOn(now)
-    }
-  })
-  const color = useMemo(() => readTokenColor('--void'), [])
-  return on ? <ContactShadows frames={6} resolution={512} blur={2.4} far={2.2} opacity={0.6} color={color} {...props} /> : null
+let footMat: THREE.MeshBasicMaterial | null = null
+function footMaterial() {
+  if (footMat) return footMat
+  const n = 128
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = n
+  const g = cv.getContext('2d')!
+  const grad = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2)
+  grad.addColorStop(0, 'rgba(255,255,255,1)')
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.75)')
+  grad.addColorStop(0.7, 'rgba(255,255,255,0.22)')
+  grad.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = grad
+  g.fillRect(0, 0, n, n)
+  const alpha = new THREE.CanvasTexture(cv)
+  footMat = new THREE.MeshBasicMaterial({ color: readTokenColor('--void'), alphaMap: alpha, transparent: true, opacity: 0.5, depthWrite: false })
+  return footMat
+}
+const FOOT_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+
+function FootShadow({ at, size = [0.95, 0.62] }: { at: readonly [number, number, number]; size?: readonly [number, number] }) {
+  return <mesh geometry={FOOT_GEO} material={footMaterial()} position={[at[0], at[1] + 0.012, at[2] + 0.03]} scale={[size[0], 1, size[1]]} renderOrder={1} />
 }
 
 /**
@@ -61,9 +71,9 @@ export default function TowerVales({ reduced }: { reduced: boolean }) {
   })
   const roof = FLOOR_Y.PH
   const floors = [
-    { desk: 'analyst' as const, y: FLOOR_Y['01'], from: 0.32, to: 0.47 },
-    { desk: 'associate' as const, y: FLOOR_Y['02'], from: 0.46, to: 0.63 },
-    { desk: 'vp' as const, y: FLOOR_Y['03'], from: 0.62, to: 0.8 },
+    { desk: 'analyst' as const, y: FLOOR_Y['01'] },
+    { desk: 'associate' as const, y: FLOOR_Y['02'] },
+    { desk: 'vp' as const, y: FLOOR_Y['03'] },
   ]
   return (
     <group>
@@ -71,17 +81,17 @@ export default function TowerVales({ reduced }: { reduced: boolean }) {
       <ValeFigure desk="analyst" position={[ROOF_VALES.xs[2], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
       <ValeFigure desk="associate" position={[ROOF_VALES.xs[1], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
       <ValeFigure desk="md" pose="rooftop" position={[ROOF_VALES.xs[0], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
-      <ShadowWhile from={0.16} to={0.33} position={[ROOF_VALES.xs[1], roof + 0.012, ROOF_VALES.z]} scale={[6.5, 2.4]} />
+      {ROOF_VALES.xs.map((x) => <FootShadow key={x} at={[x, roof, ROOF_VALES.z]} />)}
       {floors.map((f) => (
         <group key={f.desk}>
           <ValeFigure desk={f.desk} position={[2, f.y, faceAt(f.y) - 2]} rotation={[0, -0.12, 0]} reduced={reduced} />
-          <ShadowWhile from={f.from} to={f.to} position={[2, f.y + 0.012, faceAt(f.y) - 2]} scale={2.6} />
+          <FootShadow at={[2, f.y, faceAt(f.y) - 2]} />
         </group>
       ))}
       <ValeFigure desk="md" pose="penthouse" position={[...PENTHOUSE.md]} rotation={[0, Math.PI, 0]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} />
       {/* his reflection in the polished floor: the same figure mirrored under it (the slab is hollow, 2.2 m) */}
       <ValeFigure desk="md" pose="penthouse" position={[...PENTHOUSE.md]} rotation={[0, Math.PI, 0]} scale={[1, -1, 1]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} touchable={false} />
-      <ShadowWhile from={0.79} to={1.01} position={[PENTHOUSE.md[0], PENTHOUSE.y + 0.012, PENTHOUSE.md[2]]} scale={2.8} />
+      <FootShadow at={[PENTHOUSE.md[0], PENTHOUSE.y, PENTHOUSE.md[2]]} size={[0.85, 0.55]} />
     </group>
   )
 }

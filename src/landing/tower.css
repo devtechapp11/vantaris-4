@@ -206,6 +206,10 @@
 }
 .tw-board-row--dim { color: color-mix(in oklab, var(--window-1) 40%, transparent); }
 
+/* Live page: no card scrolls on its own (a wheel or a finger over it would scroll the card, not the climb).
+   Their content travels with the page's scroll instead (SCROLLERS in TowerLanding.tsx). */
+.tw--live .tw-floor, .tw--live .tw-ph { overflow-y: hidden; overscroll-behavior: none; }
+
 /* Penthouse: the MD on the left (a lens shift in the scene), the offer on the right. */
 .tw-ph {
   position: absolute; left: 47vw; right: 3vw; top: calc(env(safe-area-inset-top, 0px) + 80px); bottom: 64px;
@@ -271,9 +275,9 @@
   .tw-plans { grid-template-columns: 1fr; }
   .tw-modules {
     top: auto; bottom: 104px; left: 0; right: 0; width: auto; transform: none;
-    display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 16px; gap: 10px;
+    display: flex; overflow-x: auto; overscroll-behavior-x: contain; padding: 0 16px; gap: 10px;
   }
-  .tw-module { flex: 0 0 210px; scroll-snap-align: start; }
+  .tw-module { flex: 0 0 210px; }
   .tw-dive-copy { top: calc(env(safe-area-inset-top, 0px) + 84px); bottom: auto; left: 16px; right: 16px; }
   .tw-reveal { left: 16px; right: 16px; bottom: 104px; }
   .tw-card { left: 16px; right: 16px; bottom: 112px; max-width: none; }

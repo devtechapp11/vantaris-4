@@ -1,5 +1,5 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { advance, Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Environment, Lightformer } from '@react-three/drei'
 import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
@@ -13,7 +13,7 @@ import { parallaxReach, rooftopShake, sampleCamera, type CameraSample } from './
 import { towerState } from './towerTimeline'
 import { preloadVales } from './ValeFigure'
 import { preloadTower } from './TowerModel'
-import { towerLive, towerPointer, valeTargets } from './towerLive'
+import { towerFrame, towerLive, towerPointer, valeTargets } from './towerLive'
 import TowerModel, { Near } from './TowerModel'
 import TowerVales, { touchVale } from './TowerVales'
 
@@ -21,10 +21,14 @@ export type SceneMode = 'live' | 'dev' | 'capture'
 
 const FOG_DENSITY = 0.00045
 
-/** Camera inertia (1/s): on top of the scroll scrub it rounds off a wheel's steps, without a visible lag. */
-const CAM_DAMP = 14
-/** Pointer smoothing (1/s): the parallax and the Vales' gaze settle in about a third of a second. */
-const POINTER_DAMP = 4.5
+/**
+ * The camera has NO inertia of its own. One smoothing layer only, Lenis (lerp 0.18): the scroll timeline follows
+ * it exactly (scrub: true) and the camera follows the timeline exactly. Stacking a scrub and a camera damp on top
+ * of Lenis (and of the trackpad's own momentum) made a trackpad feel elastic.
+ * Pointer smoothing (1/s): the only damp in the loop, on a secondary motion, the cursor parallax.
+ */
+const POINTER_DAMP = 14
+const _shake = { pitch: 0, yaw: 0 }
 
 const _right = new THREE.Vector3()
 const _up = new THREE.Vector3()
@@ -34,27 +38,14 @@ const UP = new THREE.Vector3(0, 1, 0)
 function CameraDriver({ reduced }: { reduced: boolean }) {
   const { camera, size } = useThree()
   const sample = useMemo<CameraSample>(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, onRail: false, cabinY: 0 }), [])
-  const eased = useMemo(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, cabinY: 0 }), [])
-  const first = useRef(true)
+  // the camera's pose IS the sample: 1:1 with the scroll (Lenis already smooths it), nothing trails behind
+  const eased = sample
   useFrame((state, dt) => {
     const cam = camera as THREE.PerspectiveCamera
     const t = towerState.t
     const aspect = size.width / Math.max(1, size.height)
     sampleCamera(t, towerState.crash, aspect, sample)
     const d = Math.min(dt, 0.1)
-    if (reduced || first.current) {
-      eased.pos.copy(sample.pos)
-      eased.target.copy(sample.target)
-      eased.fov = sample.fov
-      eased.cabinY = sample.cabinY
-      first.current = false
-    } else {
-      const e = (a: number, b: number) => THREE.MathUtils.damp(a, b, CAM_DAMP, d)
-      eased.pos.set(e(eased.pos.x, sample.pos.x), e(eased.pos.y, sample.pos.y), e(eased.pos.z, sample.pos.z))
-      eased.target.set(e(eased.target.x, sample.target.x), e(eased.target.y, sample.target.y), e(eased.target.z, sample.target.z))
-      eased.fov = e(eased.fov, sample.fov)
-      eased.cabinY = e(eased.cabinY, sample.cabinY)
-    }
     // the cursor: damped here, once per frame, for the parallax and the Vales' heads
     const p = towerPointer
     p.sx = reduced ? 0 : THREE.MathUtils.damp(p.sx, p.has ? p.x : 0, POINTER_DAMP, d)
@@ -70,7 +61,7 @@ function CameraDriver({ reduced }: { reduced: boolean }) {
       cam.position.addScaledVector(_right, p.sx * reach).addScaledVector(_up, p.sy * reach * 0.45)
     }
     cam.lookAt(eased.target)
-    const shake = rooftopShake(t, state.clock.elapsedTime, reduced)
+    const shake = rooftopShake(t, state.clock.elapsedTime, reduced, _shake)
     if (shake.pitch || shake.yaw) {
       cam.rotateX(shake.pitch)
       cam.rotateY(shake.yaw)
@@ -91,7 +82,9 @@ function CameraDriver({ reduced }: { reduced: boolean }) {
       cam.fov = eased.fov
       cam.updateProjectionMatrix()
     }
-    towerLive.cabinSpeed = dt > 0 ? Math.abs(eased.cabinY - towerLive.cabinY) / dt : 0
+    // the cabin stays locked to the camera (it rides level with it on the rail): damping one and not the other
+    // would slide the cabin through the frame on the fast runs between floors
+    towerLive.cabinSpeed = d > 0 ? Math.abs(eased.cabinY - towerLive.cabinY) / d : 0
     towerLive.cabinY = eased.cabinY
     towerLive.camY = cam.position.y
   })
@@ -343,18 +336,65 @@ function TowerWithSky({ reduced, lowPower }: { reduced: boolean; lowPower: boole
   )
 }
 
-/** Precompile every shader, then let three frames render before the preloader goes. */
+/**
+ * Warm-up, under the preloader, so that the first stroke of a trackpad never waits on the GPU:
+ *  - every shader of the whole climb compiled in the variant the frame really uses. The composer draws the scene
+ *    into its own buffer (linear output, no tone mapping): compiling for the screen built variants never drawn,
+ *    and the real ones compiled the first time each Vale or room came into view, mid-scroll;
+ *  - every geometry uploaded and every texture sent to the GPU: one draw of everything (nothing hidden, nothing
+ *    culled) into a 64 × 64 target. three.js uploads a mesh's buffers on its first draw only;
+ *  - then three frames rendered before the preloader goes.
+ * At t = 0, <Near> and the Vales' scroll ranges hide most of the tower: all of it is shown for the warm-up (the
+ * frame loop puts each object's own visibility back before the next draw).
+ */
 function Ready({ onReady, capture }: { onReady: () => void; capture: boolean }) {
   const { gl, scene, camera } = useThree()
   const frames = useRef(-1)
   const settle = capture ? 8 : 3
   useEffect(() => {
+    let alive = true
+    const hidden: THREE.Object3D[] = []
+    const culled: THREE.Object3D[] = []
+    const textures = new Set<THREE.Texture>()
+    scene.traverse((o) => {
+      if (!o.visible) {
+        hidden.push(o)
+        o.visible = true
+      }
+      if (o.frustumCulled) {
+        culled.push(o)
+        o.frustumCulled = false
+      }
+      const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+      for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) {
+        for (const v of Object.values(m)) {
+          const tex = v as THREE.Texture | null
+          if (tex?.isTexture && tex.image && !(tex as THREE.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture) textures.add(tex)
+        }
+      }
+    })
+    for (const tex of textures) gl.initTexture(tex)
+    const target = new THREE.WebGLRenderTarget(64, 64, { type: THREE.HalfFloatType })
+    const previous = gl.getRenderTarget()
+    let compiled: Promise<unknown> = Promise.resolve()
     try {
-      gl.compile(scene, camera)
+      gl.setRenderTarget(target)
+      compiled = gl.compileAsync(scene, camera)
+      gl.render(scene, camera)
     } catch {
       /* best effort: the first frames compile what is left */
+    } finally {
+      gl.setRenderTarget(previous)
+      for (const o of hidden) o.visible = false
+      for (const o of culled) o.frustumCulled = true
+      target.dispose()
     }
-    frames.current = 0
+    compiled.catch(() => undefined).then(() => {
+      if (alive) frames.current = 0
+    })
+    return () => {
+      alive = false
+    }
   }, [gl, scene, camera])
   useFrame(() => {
     if (frames.current < 0 || frames.current > settle) return
@@ -364,6 +404,25 @@ function Ready({ onReady, capture }: { onReady: () => void; capture: boolean }) 
       if (capture) window.__towerReady = true
     }
   })
+  return null
+}
+
+/**
+ * Live mode: the canvas has no requestAnimationFrame loop of its own. The page's GSAP ticker renders it right
+ * after Lenis and ScrollTrigger have moved towerState.t (towerFrame, in towerLive.ts): the image and the scroll
+ * always belong to the same frame.
+ */
+function SharedClock({ active }: { active: boolean }) {
+  const get = useThree((st) => st.get)
+  useEffect(() => {
+    if (!active) return undefined
+    // this canvas's root only (true: with its global before/after effects)
+    const render = (seconds: number) => advance(seconds, true, get())
+    towerFrame.render = render
+    return () => {
+      if (towerFrame.render === render) towerFrame.render = null
+    }
+  }, [active, get])
   return null
 }
 
@@ -422,7 +481,7 @@ function Stats({ onStats }: { onStats: NonNullable<Props['onStats']> }) {
 }
 
 /**
- * Frame-rate guard (live mode only): a second at < 40 fps three times running steps down (bloom off, then DPR 1);
+ * Frame-rate guard (live mode only): a second at < 40 fps three times running steps down (DPR 1, then bloom off);
  * at the floor, five seconds running under 20 fps hand over to the posters. Ignores the first seconds and hidden tabs.
  */
 function FpsGuard({ onLevel, onPoster }: { onLevel: (l: number) => void; onPoster?: () => void }) {
@@ -458,28 +517,42 @@ function FpsGuard({ onLevel, onPoster }: { onLevel: (l: number) => void; onPoste
 
 /**
  * The landing's one canvas: sky, procedural city and far bank, the analytic river, the Vantaris Tower, the
- * Vales and one light bloom. Degrades in order: bloom → DPR 1 → posters (only under 20 fps, sustained).
+ * Vales and one light bloom. Degrades in order: DPR 1 → bloom → posters (only under 20 fps, sustained).
  */
-export default function TowerScene({ mode, monitor = true, lowPower, reduced, onReady, onPoster, onStats }: Props) {
+function TowerScene({ mode, monitor = true, lowPower, reduced, onReady, onPoster, onStats }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const active = useActive(wrap)
   const capture = mode === 'capture'
+  // live: driven by the page's ticker (SharedClock); dev and capture keep R3F's own loop
+  const shared = mode === 'live'
   const [level, setLevel] = useState(0)
   const dprMax = lowPower ? 1.25 : Math.min(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 1.5)
-  const dpr = level >= 2 ? 1 : dprMax
-  const bloom = level < 1
+  // degrade steps that don't hitch: DPR first (the biggest fill-rate saving, one resize), then the bloom only
+  // (the composer and its tone mapping stay: removing them moved tone mapping into every material, and the whole
+  // scene recompiled mid-scroll)
+  const dpr = level >= 1 ? 1 : dprMax
+  const bloom = level < 2
   return (
     <div ref={wrap} className="tw-canvas" aria-hidden="true">
       <Canvas
         dpr={dpr}
-        frameloop={active || capture ? 'always' : 'never'}
-        gl={{ antialias: !bloom, logarithmicDepthBuffer: true, powerPreference: 'high-performance', preserveDrawingBuffer: capture }}
+        frameloop={shared || !(active || capture) ? 'never' : 'always'}
+        // No logarithmic depth buffer: it writes gl_FragDepth in every shader, which turns off the GPU's early depth
+        // test, so every city fragment hidden behind the tower still ran its full interior-mapping shader (46 ms a
+        // frame on an M3 at the trading floors, 16.7 ms without). A standard 24-bit buffer holds 0.5 m → 6 km here:
+        // the city is separate boxes, nothing coplanar at a distance (checked at every act).
+        // The composer does the antialiasing (MSAA), the default framebuffer none.
+        gl={{ antialias: false, logarithmicDepthBuffer: false, powerPreference: 'high-performance', preserveDrawingBuffer: capture }}
         camera={{ fov: 54, near: 0.5, far: 6000, position: [0, 180, 1600] }}
         onCreated={({ gl }) => {
           gl.toneMapping = THREE.ACESFilmicToneMapping
           gl.outputColorSpace = THREE.SRGBColorSpace
+          // nothing casts a shadow (the Vales stand on baked contact shadows): never re-render a shadow map
+          gl.shadowMap.enabled = false
+          gl.shadowMap.autoUpdate = false
         }}
       >
+        {shared && <SharedClock active={active} />}
         {mode === 'live' && monitor && <FpsGuard onLevel={setLevel} onPoster={onPoster} />}
         {mode !== 'capture' && <PointerInput />}
         <CameraDriver reduced={reduced || capture} />
@@ -490,13 +563,11 @@ export default function TowerScene({ mode, monitor = true, lowPower, reduced, on
         <Suspense fallback={null}>
           <ValeLight />
           <TowerWithSky reduced={reduced || capture} lowPower={lowPower} />
-          {bloom && (
-            // one light bloom; the tone mapping merges into the same pass (without it the composer's output is linear)
-            <EffectComposer multisampling={lowPower ? 0 : 4}>
-              <Bloom luminanceThreshold={1.15} intensity={0.7} mipmapBlur radius={0.65} />
-              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-            </EffectComposer>
-          )}
+          {/* one light bloom; the tone mapping merges into the same pass (without it the composer's output is linear) */}
+          <EffectComposer multisampling={lowPower ? 0 : 4}>
+            {bloom && <Bloom luminanceThreshold={1.15} intensity={0.7} mipmapBlur radius={0.65} />}
+            <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+          </EffectComposer>
           <Ready onReady={() => onReady?.()} capture={capture} />
         </Suspense>
         {onStats && <Stats onStats={onStats} />}
@@ -505,3 +576,6 @@ export default function TowerScene({ mode, monitor = true, lowPower, reduced, on
     </div>
   )
 }
+
+/** Memoised: the page re-renders when an act changes; the canvas (and its whole R3F tree) must not. */
+export default memo(TowerScene)

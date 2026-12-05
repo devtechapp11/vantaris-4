@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import Lenis from 'lenis'
 import { gsap } from 'gsap'
@@ -21,7 +21,7 @@ import { FIRST_DEAL_TICKET } from '../onboarding/firstDeal'
 import { saveState } from '../onboarding/machine'
 import { ACTS, CRASH_AT, createTowerTimeline, towerState, type ActId } from './towerTimeline'
 import { SplitFlap, type Floor } from './SplitFlap'
-import { towerLive } from './towerLive'
+import { towerFrame, towerLive } from './towerLive'
 import { rememberedSound, rememberSound, towerSound } from './towerSound'
 import { ArrowIcon, CheckIcon, ChronoIcon, CrosshairIcon, StarIcon } from './icons'
 import './split-flap.css'
@@ -60,6 +60,18 @@ const RANK = {
 type Rank = keyof typeof RANK
 const rankStyle = (r: Rank) => ({ fontStretch: RANK[r].stretch, fontWeight: RANK[r].weight, letterSpacing: RANK[r].track })
 
+/**
+ * The scroll span (t) over which a card's content travels from its top to its end: the floors' holds and the
+ * penthouse's last approach. Outside it, the card rests at its top or its end.
+ */
+const SCROLLERS: Partial<Record<ActId, readonly [number, number]>> = {
+  analyst: [0.37, 0.47],
+  associate: [0.53, 0.63],
+  vp: [0.69, 0.79],
+  penthouse: [0.86, 0.98],
+}
+const THREE_CLAMP = (x: number) => Math.min(1, Math.max(0, x))
+
 /** Which act's DOM is on screen at t: nothing over the opening shot, the manifesto from 6 % to the crash zoom at 10 %. */
 function panelAt(t: number): ActId | null {
   if (t < 0.06) return null
@@ -86,7 +98,7 @@ function useNoGlass() {
 }
 
 /**
- * The landing: « Vantaris Tower, NYC skyline ». A fixed 3D scene driven by one scroll timeline (900 vh),
+ * The landing: « Vantaris Tower, NYC skyline ». A fixed 3D scene driven by one scroll timeline (1200 vh),
  * seven acts of real DOM text over it, the permanent HUD (nav pill, caption, scroll prompt, split-flap,
  * sound pill). Reduced motion, no WebGL2 or a device that can't keep up: the same text over still posters.
  */
@@ -153,11 +165,18 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
   useEffect(() => {
     const el = root.current
     if (!el) return undefined
-    // Zero friction: the wheel always drives the tower (no card captures it; the plans' panel at the very end
-    // scrolls natively, data-lenis-prevent). lerp 0.12: the first millimetre of a trackpad already moves it.
-    const lenis = new Lenis({ autoRaf: false, lerp: 0.12, smoothWheel: true, allowNestedScroll: false })
+    // Zero friction: the wheel always drives the tower. No element captures it (the cards and the plans don't
+    // scroll on their own: their content follows the page, see SCROLLERS). The only smoothing in the whole chain:
+    // lerp 0.18, quick enough that a trackpad (which brings its own momentum) answers 1:1; wheelMultiplier 0.75
+    // keeps a macOS flick from overshooting a floor.
+    const lenis = new Lenis({ autoRaf: false, lerp: 0.18, wheelMultiplier: 0.75, gestureOrientation: 'vertical', smoothWheel: true, allowNestedScroll: false })
     lenis.on('scroll', ScrollTrigger.update)
-    const tick = (time: number) => lenis.raf(time * 1000)
+    // One clock, in this order: the smoothed scroll, the timeline (synchronously, from Lenis's scroll event),
+    // then the scene's frame. Never two requestAnimationFrame loops racing each other.
+    const tick = (time: number) => {
+      lenis.raf(time * 1000)
+      towerFrame.render?.(time)
+    }
     gsap.ticker.add(tick)
     gsap.ticker.lagSmoothing(0)
     const tl = createTowerTimeline(el, (id) => {
@@ -183,11 +202,12 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
     }
   }, [jump])
 
-  // One loop for what follows t continuously: which panel is up, the crash sound, the ambience.
+  // What follows t continuously, on the same GSAP tick as the scroll and the scene (registered after them):
+  // which panel is up (React state only when it changes), the crash sound, the ambience, and the cards' content.
   useEffect(() => {
-    let id = 0
     let lastT = towerState.t
     let lastPanel: ActId | null | undefined
+    const scrollers = new Map<ActId, HTMLElement | null>()
     const loop = () => {
       const t = towerState.t
       const p = panelAt(t)
@@ -195,13 +215,27 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
         lastPanel = p
         setPanel(p)
       }
-      if (lastT < CRASH_AT && t >= CRASH_AT) towerSound.crash()
+      if (t !== lastT) {
+        if (lastT < CRASH_AT && t >= CRASH_AT) towerSound.crash()
+        // a card taller than its sheet: its content follows the page's scroll (it never scrolls on its own,
+        // so the wheel and the finger are never caught by it). Written only when the scroll moved, so keyboard
+        // focus can still bring a button into view.
+        const span = p ? SCROLLERS[p] : undefined
+        if (p && span) {
+          if (!scrollers.has(p)) scrollers.set(p, root.current?.querySelector<HTMLElement>(`[data-act="${p}"] .tw-floor, [data-act="${p}"] .tw-ph`) ?? null)
+          const el = scrollers.get(p)
+          const room = el ? el.scrollHeight - el.clientHeight : 0
+          if (el && room > 1) {
+            const y = Math.round(room * THREE_CLAMP((t - span[0]) / (span[1] - span[0])))
+            if (Math.abs(el.scrollTop - y) >= 1) el.scrollTop = y
+          }
+        }
+      }
       lastT = t
       towerSound.update({ rooftop: towerState.act === 'rooftop', cabinSpeed: towerLive.cabinSpeed })
-      id = requestAnimationFrame(loop)
     }
-    id = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(id)
+    gsap.ticker.add(loop)
+    return () => gsap.ticker.remove(loop)
   }, [])
 
   const go = useCallback((id: ActId) => {
@@ -209,35 +243,43 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
     // the elevator glides there: a long ease, the camera follows the scroll (and its own damping)
     if (c) c.lenis.scrollTo(c.scrollToAct(id) + 4, { duration: 2.2, easing: (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2) })
   }, [])
-  const nav: Nav = { go, enter }
+  const nav = useMemo<Nav>(() => ({ go, enter }), [go, enter])
   const ui = ACT_UI[act]
+  // the canvas never re-renders with the page: stable callbacks (the latest onDegrade, read through a ref)
+  const degrade = useRef(onDegrade)
+  useLayoutEffect(() => {
+    degrade.current = onDegrade
+  }, [onDegrade])
+  const onPoster = useCallback(() => degrade.current(), [])
+  const onSceneReady = useCallback(() => {
+    setReady(true)
+    ScrollTrigger.refresh() // the lazy scene and its fonts can move the layout the trigger measured
+  }, [])
 
   return (
-    <div ref={root} className="tw tw--live" style={{ height: '900vh' }}>
+    // 1200 vh: a long, linear track (ease 'none'), every millimetre of trackpad advances the climb the same amount
+    <div ref={root} className="tw tw--live" style={{ height: '1200vh' }}>
       <TowerGlassFilter />
       <a href="#tw-plans" className="tw-skip" onClick={(e) => { e.preventDefault(); go('penthouse'); document.getElementById('tw-plans-title')?.focus() }}>Skip to plans</a>
       <Suspense fallback={null}>
-        <TowerScene mode="live" monitor={jump == null && !PERF_OFF} lowPower={lowPower} reduced={false} onReady={() => {
-          setReady(true)
-          ScrollTrigger.refresh() // the lazy scene and its fonts can move the layout the trigger measured
-        }} onPoster={onDegrade} />
+        <TowerScene mode="live" monitor={jump == null && !PERF_OFF} lowPower={lowPower} reduced={false} onReady={onSceneReady} onPoster={onPoster} />
       </Suspense>
       <div className={`tw-preloader ${ready ? 'is-gone' : ''}`} aria-hidden={ready}>
         <Logo size={30} />
       </div>
-      <NavPill nav={nav} act={act} />
+      <LiveNavPill nav={nav} act={act} />
       {act === 'dive' && <Viewfinder />}
       <main id="main" tabIndex={-1} className="tw-acts">
         <h1 className="visually-hidden">Vantaris: don't study finance. Do finance.</h1>
-        <Panel on={panel === 'reveal'} className="tw-panel--reveal"><Reveal nav={nav} live on={panel === 'reveal'} /></Panel>
-        <Panel on={panel === 'dive'} className="tw-panel--dive"><Dive /></Panel>
-        <Panel on={panel === 'rooftop'} className="tw-panel--roof"><Rooftop live /></Panel>
-        <Panel on={panel === 'analyst'} className="tw-panel--floor"><FloorOne on={panel === 'analyst'} setPlayed={setPlayed} /></Panel>
-        <Panel on={panel === 'associate'} className="tw-panel--floor"><FloorTwo on={panel === 'associate'} /></Panel>
-        <Panel on={panel === 'vp'} className="tw-panel--floor"><FloorThree on={panel === 'vp'} /></Panel>
-        <Panel on={panel === 'penthouse'} className="tw-panel--ph"><Penthouse nav={nav} played={played} /></Panel>
+        <Panel act="reveal" on={panel === 'reveal'} className="tw-panel--reveal"><LiveReveal nav={nav} live on={panel === 'reveal'} /></Panel>
+        <Panel act="dive" on={panel === 'dive'} className="tw-panel--dive"><LiveDive /></Panel>
+        <Panel act="rooftop" on={panel === 'rooftop'} className="tw-panel--roof"><LiveRooftop live /></Panel>
+        <Panel act="analyst" on={panel === 'analyst'} className="tw-panel--floor"><LiveFloorOne on={panel === 'analyst'} setPlayed={setPlayed} /></Panel>
+        <Panel act="associate" on={panel === 'associate'} className="tw-panel--floor"><LiveFloorTwo on={panel === 'associate'} /></Panel>
+        <Panel act="vp" on={panel === 'vp'} className="tw-panel--floor"><LiveFloorThree on={panel === 'vp'} /></Panel>
+        <Panel act="penthouse" on={panel === 'penthouse'} className="tw-panel--ph"><LivePenthouse nav={nav} played={played} /></Panel>
       </main>
-      <Hud ui={ui} act={act} nav={nav} />
+      <LiveHud ui={ui} act={act} nav={nav} />
     </div>
   )
 }
@@ -255,9 +297,9 @@ function TowerGlassFilter() {
   )
 }
 
-function Panel({ on, className = '', children }: { on: boolean; className?: string; children: ReactNode }) {
+function Panel({ act, on, className = '', children }: { act: ActId; on: boolean; className?: string; children: ReactNode }) {
   return (
-    <section className={`tw-panel ${className} ${on ? 'is-on' : ''}`} aria-hidden={!on} inert={!on}>
+    <section data-act={act} className={`tw-panel ${className} ${on ? 'is-on' : ''}`} aria-hidden={!on} inert={!on}>
       {children}
     </section>
   )
@@ -422,17 +464,26 @@ function Dive() {
   )
 }
 
+/** The live altimeter: written straight into the DOM on the page's tick (never React state during a scroll). */
 function Elevation({ live }: { live: boolean }) {
-  const [y, setY] = useState(() => Math.round(live ? towerLive.camY : 571.7))
+  const out = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!live) return undefined
-    const id = window.setInterval(() => setY(Math.round(towerLive.camY)), 250)
-    return () => clearInterval(id)
+    let shown = NaN
+    const tick = () => {
+      const y = Math.round(towerLive.camY)
+      if (y !== shown && out.current) {
+        shown = y
+        out.current.textContent = `ELEVATION ${y} M`
+      }
+    }
+    gsap.ticker.add(tick)
+    return () => gsap.ticker.remove(tick)
   }, [live])
   return (
     <p className="tw-bubble glass">
       <span className="tw-bubble-k">TOWER 600 M</span>
-      <span>ELEVATION {y} M</span>
+      <span ref={out}>ELEVATION {live ? Math.round(towerLive.camY) : 572} M</span>
     </p>
   )
 }
@@ -699,7 +750,7 @@ function Ticket({ played, nav }: { played: Played; nav: Nav }) {
 
 function Penthouse({ nav, played }: { nav: Nav; played: Played }) {
   return (
-    <div className="tw-ph" id="tw-plans" data-lenis-prevent>
+    <div className="tw-ph" id="tw-plans">
       <p className="tw-kicker">SUMMIT PENTHOUSE</p>
       <p className="tw-kicker tw-kicker--line">MANAGING DIRECTOR</p>
       <h2 id="tw-plans-title" className="tw-ph-title" style={rankStyle('md')} tabIndex={-1}>START FREE. UPGRADE WHEN YOU&apos;RE WINNING.</h2>
@@ -768,3 +819,15 @@ function PosterLanding({ enter, played, setPlayed, resumeAt = null }: LandingPro
     </div>
   )
 }
+
+// The live page re-renders when an act or a panel changes (a few times per climb, never per frame); with stable
+// props (nav, setPlayed, booleans) these skip that render.
+const LiveNavPill = memo(NavPill)
+const LiveHud = memo(Hud)
+const LiveReveal = memo(Reveal)
+const LiveDive = memo(Dive)
+const LiveRooftop = memo(Rooftop)
+const LiveFloorOne = memo(FloorOne)
+const LiveFloorTwo = memo(FloorTwo)
+const LiveFloorThree = memo(FloorThree)
+const LivePenthouse = memo(Penthouse)

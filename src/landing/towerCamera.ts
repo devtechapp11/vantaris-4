@@ -112,6 +112,8 @@ const curveOf = (names: readonly (keyof typeof KF)[]) => ({
 const APPROACH_CURVE = curveOf(APPROACH)
 const PENT_CURVE = curveOf(PENT)
 
+const fovIn = (L: Record<Lens, number>, lens: Lens) => focalToFov(L[lens])
+
 function piecewise(t: number, table: readonly (readonly [number, number])[]): number {
   if (t <= table[0]![0]) return table[0]![1]
   for (let i = 1; i < table.length; i++) {
@@ -123,11 +125,15 @@ function piecewise(t: number, table: readonly (readonly [number, number])[]): nu
 }
 
 const smooth = (x: number) => x * x * (3 - 2 * x)
+// Scratch objects: sampleCamera runs every frame and allocates nothing (no garbage, no collector pauses mid-scroll).
 const _a = new THREE.Vector3()
 const _b = new THREE.Vector3()
 const _c = new THREE.Vector3()
+const _e = new THREE.Vector3()
+const _dir = new THREE.Vector3()
 const _q = new THREE.Quaternion()
 const _id = new THREE.Quaternion()
+const setV = (out: THREE.Vector3, p: V3) => out.set(p[0], p[1], p[2])
 
 /** dir ← slerp(a, b, k) for unit vectors. */
 function slerpDir(a: THREE.Vector3, b: THREE.Vector3, k: number, out: THREE.Vector3) {
@@ -146,20 +152,18 @@ const CABIN_PENT = KF.P0.pos[1] - 1.7
  * Samples the camera. `crash` (0–1) is towerState.crash (a 0.35 s tween in time, not scroll).
  */
 export function sampleCamera(t: number, crash: number, aspect: number, out: CameraSample): CameraSample {
-  const o = aspect < 0.65 ? 'phone' : aspect < 1.5 ? 'narrow' : 'wide'
-  const L = LENSES[o]
-  const fovOf = (lens: Lens) => focalToFov(L[lens])
+  const L = LENSES[aspect < 0.65 ? 'phone' : aspect < 1.5 ? 'narrow' : 'wide']
   if (t < RAIL_FROM) {
     const u = piecewise(t, CURVE_MAP)
     APPROACH_CURVE.pos.getPoint(u, out.pos)
     APPROACH_CURVE.target.getPoint(u, out.target)
     let fov: number
-    if (u <= U(1)) fov = THREE.MathUtils.lerp(fovOf('kf1'), fovOf('kf1b'), u / U(1))
-    else if (u <= U(2)) fov = THREE.MathUtils.lerp(fovOf('kf1b'), fovOf('crash'), crash) // the one crash zoom
-    else if (u <= U(3)) fov = fovOf('crash')
-    else if (u <= U(7)) fov = THREE.MathUtils.lerp(fovOf('crash'), fovOf('kf4'), (u - U(3)) / (U(7) - U(3)))
-    else if (u <= U(8)) fov = fovOf('kf4')
-    else fov = THREE.MathUtils.lerp(fovOf('kf4'), fovOf('floor'), smooth((u - U(8)) / (U(11) - U(8))))
+    if (u <= U(1)) fov = THREE.MathUtils.lerp(fovIn(L, 'kf1'), fovIn(L, 'kf1b'), u / U(1))
+    else if (u <= U(2)) fov = THREE.MathUtils.lerp(fovIn(L, 'kf1b'), fovIn(L, 'crash'), crash) // the one crash zoom
+    else if (u <= U(3)) fov = fovIn(L, 'crash')
+    else if (u <= U(7)) fov = THREE.MathUtils.lerp(fovIn(L, 'crash'), fovIn(L, 'kf4'), (u - U(3)) / (U(7) - U(3)))
+    else if (u <= U(8)) fov = fovIn(L, 'kf4')
+    else fov = THREE.MathUtils.lerp(fovIn(L, 'kf4'), fovIn(L, 'floor'), smooth((u - U(8)) / (U(11) - U(8))))
     out.fov = fov
     out.onRail = false
     out.cabinY = CABIN_TOP
@@ -169,7 +173,7 @@ export function sampleCamera(t: number, crash: number, aspect: number, out: Came
     const u = piecewise(t, PENT_MAP)
     PENT_CURVE.pos.getPoint(u, out.pos)
     PENT_CURVE.target.getPoint(u, out.target)
-    out.fov = THREE.MathUtils.lerp(fovOf('floor'), fovOf('kf5'), smooth(Math.min(1, u / PU(3))))
+    out.fov = THREE.MathUtils.lerp(fovIn(L, 'floor'), fovIn(L, 'kf5'), smooth(Math.min(1, u / PU(3))))
     out.onRail = false
     out.cabinY = CABIN_PENT
     return out
@@ -179,22 +183,22 @@ export function sampleCamera(t: number, crash: number, aspect: number, out: Came
   const [t0, a, la] = RAIL[i - 1]!
   const [t1, b, lb] = RAIL[i]!
   const k = smooth(THREE.MathUtils.clamp((t - t0) / Math.max(t1 - t0, 1e-6), 0, 1))
-  out.pos.set(...a.pos).lerp(v(b.pos), k)
+  setV(out.pos, a.pos).lerp(setV(_e, b.pos), k)
   // look directions slerp (targets lerped across a big turn would pass close to the camera)
-  const dirA = _a.set(...a.target).sub(_c.set(...a.pos)).normalize()
-  const dirB = _b.set(...b.target).sub(_c.set(...b.pos)).normalize()
-  const dir = slerpDir(dirA, dirB, k, new THREE.Vector3())
+  const dirA = setV(_a, a.target).sub(setV(_c, a.pos)).normalize()
+  const dirB = setV(_b, b.target).sub(setV(_c, b.pos)).normalize()
+  const dir = slerpDir(dirA, dirB, k, _dir)
   const cabinEye = out.pos.y - 1.7
   // vertical run: swing out west of the cabin and frame it (the cabin rides level with the camera)
   const run = Math.abs(a.pos[1] - b.pos[1]) > 20
   const w = run ? Math.pow(Math.sin(Math.PI * k), 0.55) : 0
-  let fov = THREE.MathUtils.lerp(fovOf(la), fovOf(lb), k)
+  let fov = THREE.MathUtils.lerp(fovIn(L, la), fovIn(L, lb), k)
   if (w > 0) {
     _c.set(-7.5, out.pos.y + 0.9, 41.5)
     out.pos.lerp(_c, w)
     const toCabin = _a.set(CABIN_AT.x, cabinEye + 1.55, CABIN_AT.z).sub(out.pos).normalize()
     slerpDir(dir, toCabin, w, dir)
-    fov = THREE.MathUtils.lerp(fov, fovOf('transit'), w)
+    fov = THREE.MathUtils.lerp(fov, fovIn(L, 'transit'), w)
   }
   out.target.copy(out.pos).addScaledVector(dir, 30)
   out.fov = fov
@@ -208,13 +212,13 @@ export function parallaxReach(dist: number) {
   return Math.min(dist * 0.03, 1.6)
 }
 
-/** Shoulder micro-instability (0.1–0.3°), on the rooftop only; 0 under reduced motion. */
-export function rooftopShake(t: number, time: number, reduced: boolean): { pitch: number; yaw: number } {
-  if (reduced || t < 0.24 || t > 0.3) return { pitch: 0, yaw: 0 }
-  const deg = THREE.MathUtils.degToRad
-  const amp = 0.1 + 0.2 * (0.5 + 0.5 * Math.sin(time * 0.37))
-  return {
-    pitch: deg(amp) * Math.sin(time * 1.3) * Math.sin(time * 0.71),
-    yaw: deg(amp) * Math.sin(time * 0.9 + 1.7) * Math.cos(time * 0.53),
-  }
+/** Shoulder micro-instability (0.1–0.3°), on the rooftop only; 0 under reduced motion. Written into `out`. */
+export function rooftopShake(t: number, time: number, reduced: boolean, out: { pitch: number; yaw: number }) {
+  out.pitch = 0
+  out.yaw = 0
+  if (reduced || t < 0.24 || t > 0.3) return out
+  const amp = THREE.MathUtils.degToRad(0.1 + 0.2 * (0.5 + 0.5 * Math.sin(time * 0.37)))
+  out.pitch = amp * Math.sin(time * 1.3) * Math.sin(time * 0.71)
+  out.yaw = amp * Math.sin(time * 0.9 + 1.7) * Math.cos(time * 0.53)
+  return out
 }
