@@ -8,15 +8,15 @@ import { dirname } from 'node:path'
 
 const base = process.argv[2] ?? 'http://localhost:5173'
 const SHOTS = [
-  { out: 'public/video/vantaris-tower-poster.webp', t: 0.84, w: 1920, h: 1080, type: 'image/webp', q: 0.82 },
+  { out: 'public/video/vantaris-tower-poster.webp', t: 0.9, w: 1920, h: 1080, type: 'image/webp', q: 0.82 },
   { out: 'public/tower/act-1.webp', t: 0.0, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
   { out: 'public/tower/act-2.webp', t: 0.12, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
   { out: 'public/tower/act-3.webp', t: 0.27, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
-  { out: 'public/tower/act-4.webp', t: 0.36, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
-  { out: 'public/tower/act-5.webp', t: 0.52, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
-  { out: 'public/tower/act-6.webp', t: 0.68, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
-  { out: 'public/tower/act-7.webp', t: 0.84, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
-  { out: 'public/og/vantaris-tower.jpg', t: 0.84, w: 1200, h: 630, type: 'image/jpeg', q: 0.86 },
+  { out: 'public/tower/act-4.webp', t: 0.42, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
+  { out: 'public/tower/act-5.webp', t: 0.58, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
+  { out: 'public/tower/act-6.webp', t: 0.74, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
+  { out: 'public/tower/act-7.webp', t: 0.9, w: 1920, h: 1080, type: 'image/webp', q: 0.8 },
+  { out: 'public/og/vantaris-tower.jpg', t: 0.9, w: 1200, h: 630, type: 'image/jpeg', q: 0.86 },
 ]
 
 // WebGL2 sans GPU : SwiftShader (lent mais fidèle). Chrome ≥ 129 exige --enable-unsafe-swiftshader.

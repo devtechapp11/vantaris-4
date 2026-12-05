@@ -47,6 +47,8 @@ export type ValeUniforms = {
   uEyeGlow: { value: number };
   /** 0 round eyes, 1 happy arcs (delight). */
   uSmile: { value: number };
+  /** 0: the app's glossy visor; 1: deep matte black (roughness 0.92, no coat), the landing's golden-hour Vales. */
+  uVisorMatte: { value: number };
 };
 
 /**
@@ -77,6 +79,7 @@ export function makeValeMaterial() {
     uEyeOpen: { value: 1 },
     uEyeGlow: { value: 1 },
     uSmile: { value: 0 },
+    uVisorMatte: { value: 0 },
   };
   m.userData.u = u;
   m.onBeforeCompile = (shader) => {
@@ -95,7 +98,7 @@ export function makeValeMaterial() {
       .replace('#include <common>', `#include <common>
         varying vec3 vObj;
         uniform vec3 uVisorColor; uniform vec3 uEye; uniform vec2 uEyeOffset;
-        uniform float uEyeOpen; uniform float uEyeGlow; uniform float uSmile;
+        uniform float uEyeOpen; uniform float uEyeGlow; uniform float uSmile; uniform float uVisorMatte;
         float sdRound(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
         float visorMask() {
           float ang = atan(vObj.x, vObj.z);
@@ -123,9 +126,9 @@ export function makeValeMaterial() {
         diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(-1.25, 0.35, vObj.y));
         diffuseColor.rgb = mix(diffuseColor.rgb, uVisorColor, visor);
         metalnessFactor = mix(metalnessFactor, 0.0, visor);
-        roughnessFactor = mix(roughnessFactor, 0.06, visor);`)
+        roughnessFactor = mix(roughnessFactor, mix(0.06, 0.92, uVisorMatte), visor);`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
-        material.clearcoat *= mix(1.0, 0.3, visor);
+        material.clearcoat *= mix(1.0, mix(0.3, 0.0, uVisorMatte), visor);
         material.specularColor *= mix(1.0, 0.35, visor);
         #ifdef USE_IRIDESCENCE
           material.iridescence *= 1.0 - visor;

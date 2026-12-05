@@ -21,7 +21,7 @@ import { FIRST_DEAL_TICKET } from '../onboarding/firstDeal'
 import { saveState } from '../onboarding/machine'
 import { ACTS, CRASH_AT, createTowerTimeline, towerState, type ActId } from './towerTimeline'
 import { SplitFlap, type Floor } from './SplitFlap'
-import { cutBus, towerLive } from './towerLive'
+import { towerLive } from './towerLive'
 import { rememberedSound, rememberSound, towerSound } from './towerSound'
 import { ArrowIcon, CheckIcon, ChronoIcon, CrosshairIcon, StarIcon } from './icons'
 import './split-flap.css'
@@ -34,18 +34,22 @@ const TowerScene = lazy(() => import('./TowerScene'))
 
 const DEV_JUMP = import.meta.env.VITE_DEV_ROUTES === '1'
 
-type ActUi = { caption: ReactNode; prompt: string; floor: Floor | null }
+/** HUD copy: an over-title and a line, set as two lines (no middle dots, no slashes). */
+type ActUi = { kicker: string; line: string; prompt: string; floor: Floor | null }
 const ACT_UI: Record<ActId, ActUi> = {
-  skyline: { caption: '40.7128° N · VANTARIS TOWER · SUNSET', prompt: 'SCROLL TO ASCEND', floor: null },
-  reveal: { caption: 'ELEVATION 180M · VANTARIS TOWER', prompt: 'SCROLL TO ASCEND', floor: null },
-  dive: { caption: 'APPROACHING TOWER · 600M', prompt: 'SCROLL TO ASCEND', floor: null },
-  rooftop: { caption: 'ROOFTOP DECK · ELEVATION 600M', prompt: 'SCROLL TO DESCEND', floor: 'MD' },
-  analyst: { caption: 'FLOOR 01 · ANALYST', prompt: 'SCROLL TO RISE', floor: '01' },
-  associate: { caption: 'FLOOR 02 · ASSOCIATE', prompt: 'SCROLL TO RISE', floor: '02' },
-  vp: { caption: 'FLOOR 03 · VICE PRESIDENT', prompt: 'SCROLL TO RISE', floor: '03' },
-  penthouse: { caption: 'SUMMIT PENTHOUSE · MANAGING DIRECTOR', prompt: 'SUMMIT', floor: 'MD' },
+  skyline: { kicker: 'VANTARIS TOWER', line: '40.7128° N, GOLDEN HOUR', prompt: 'SCROLL TO ASCEND', floor: null },
+  reveal: { kicker: 'VANTARIS TOWER', line: 'ELEVATION 180 M', prompt: 'SCROLL TO ASCEND', floor: null },
+  dive: { kicker: 'APPROACH', line: 'TOWER 600 M', prompt: 'SCROLL TO ASCEND', floor: null },
+  rooftop: { kicker: 'ROOFTOP DECK', line: 'ELEVATION 600 M', prompt: 'SCROLL TO DESCEND', floor: 'MD' },
+  analyst: { kicker: 'FLOOR 01', line: 'ANALYST', prompt: 'SCROLL TO RISE', floor: '01' },
+  associate: { kicker: 'FLOOR 02', line: 'ASSOCIATE', prompt: 'SCROLL TO RISE', floor: '02' },
+  vp: { kicker: 'FLOOR 03', line: 'VICE PRESIDENT', prompt: 'SCROLL TO RISE', floor: '03' },
+  penthouse: { kicker: 'SUMMIT PENTHOUSE', line: 'MANAGING DIRECTOR', prompt: 'SUMMIT', floor: 'MD' },
 }
 const FLOORS: Floor[] = ['01', '02', '03', 'MD']
+/** Where a floor marker takes the elevator. */
+const FLOOR_ACT: Record<Floor, ActId> = { '01': 'analyst', '02': 'associate', '03': 'vp', MD: 'penthouse' }
+const FLOOR_NAME: Record<Floor, string> = { '01': 'Floor 01, Analyst', '02': 'Floor 02, Associate', '03': 'Floor 03, Vice President', MD: 'Summit penthouse, Managing Director' }
 /** Width is rank (titles of 40 px and more only). */
 const RANK = {
   analyst: { stretch: '62%', weight: 520, track: '0.005em' },
@@ -82,7 +86,7 @@ function useNoGlass() {
 }
 
 /**
- * The landing: « Vantaris Tower · NYC Skyline ». A fixed 3D scene driven by one scroll timeline (900 vh),
+ * The landing: « Vantaris Tower, NYC skyline ». A fixed 3D scene driven by one scroll timeline (900 vh),
  * seven acts of real DOM text over it, the permanent HUD (nav pill, caption, scroll prompt, split-flap,
  * sound pill). Reduced motion, no WebGL2 or a device that can't keep up: the same text over still posters.
  */
@@ -145,13 +149,13 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
     return v == null ? null : Math.min(1, Math.max(0, Number(v)))
   }, [])
   const ctl = useRef<{ lenis: Lenis; scrollToAct: (id: ActId) => number } | null>(null)
-  const cut = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const el = root.current
     if (!el) return undefined
-    // allowNestedScroll: a card that scrolls (a floor sheet, the plans) scrolls first, then the page takes over.
-    const lenis = new Lenis({ autoRaf: false, lerp: 0.09, allowNestedScroll: true })
+    // Zero friction: the wheel always drives the tower (no card captures it; the plans' panel at the very end
+    // scrolls natively, data-lenis-prevent). lerp 0.12: the first millimetre of a trackpad already moves it.
+    const lenis = new Lenis({ autoRaf: false, lerp: 0.12, smoothWheel: true, allowNestedScroll: false })
     lenis.on('scroll', ScrollTrigger.update)
     const tick = (time: number) => lenis.raf(time * 1000)
     gsap.ticker.add(tick)
@@ -200,21 +204,10 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
     return () => cancelAnimationFrame(id)
   }, [])
 
-  // The hard cut from the rooftop to the rail: one frame of --void, then a 150 ms fade back.
-  useEffect(() => cutBus.subscribe(() => {
-    const c = cut.current
-    if (!c) return
-    c.classList.remove('is-fading')
-    c.classList.add('is-on')
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      c.classList.remove('is-on')
-      c.classList.add('is-fading')
-    }))
-  }), [])
-
   const go = useCallback((id: ActId) => {
     const c = ctl.current
-    if (c) c.lenis.scrollTo(c.scrollToAct(id), { duration: 1.6 })
+    // the elevator glides there: a long ease, the camera follows the scroll (and its own damping)
+    if (c) c.lenis.scrollTo(c.scrollToAct(id) + 4, { duration: 2.2, easing: (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2) })
   }, [])
   const nav: Nav = { go, enter }
   const ui = ACT_UI[act]
@@ -229,7 +222,6 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
           ScrollTrigger.refresh() // the lazy scene and its fonts can move the layout the trigger measured
         }} onPoster={onDegrade} />
       </Suspense>
-      <div ref={cut} className="tw-cut" aria-hidden="true" />
       <div className={`tw-preloader ${ready ? 'is-gone' : ''}`} aria-hidden={ready}>
         <Logo size={30} />
       </div>
@@ -245,7 +237,7 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
         <Panel on={panel === 'vp'} className="tw-panel--floor"><FloorThree on={panel === 'vp'} /></Panel>
         <Panel on={panel === 'penthouse'} className="tw-panel--ph"><Penthouse nav={nav} played={played} /></Panel>
       </main>
-      <Hud ui={ui} act={act} />
+      <Hud ui={ui} act={act} nav={nav} />
     </div>
   )
 }
@@ -281,7 +273,7 @@ function NavPill({ nav, act }: { nav: Nav; act: ActId }) {
       <Link to="/" className="tw-nav-brand" aria-label={`${BRAND.name}, home`}>
         <Logo size={20} />
       </Link>
-      {inside && floor && <span className="tw-nav-floor" aria-hidden="true">{floor === 'MD' ? 'ROOFTOP · MD' : `FLOOR ${floor}`}</span>}
+      {inside && floor && <span className="tw-nav-floor" aria-hidden="true">{floor === 'MD' ? 'PENTHOUSE' : `FLOOR ${floor}`}</span>}
       <nav className="tw-nav-links" aria-label="The tower">
         <button type="button" onClick={() => nav.go('analyst')}>Path</button>
         <button type="button" onClick={() => nav.go('associate')}>Blitz</button>
@@ -320,23 +312,30 @@ function SoundPill() {
         if (!next) towerSound.stop()
       }}
     >
-      SOUND · {shown ? 'ON' : 'OFF'}
+      {shown ? 'SOUND ON' : 'SOUND OFF'}
     </button>
   )
 }
 
-function Hud({ ui, act }: { ui: ActUi; act: ActId }) {
+function Hud({ ui, act, nav }: { ui: ActUi; act: ActId; nav: Nav }) {
   const flapOn = act !== 'skyline' && act !== 'reveal' && act !== 'dive'
   return (
     <>
-      <p className="tw-caption" aria-hidden="true">{ui.caption}</p>
-      <p className="tw-prompt" aria-hidden="true">
-        <span>{ui.prompt}</span>
-        <span className="tw-prompt-sep"> · </span>
-        {FLOORS.map((f, i) => (
-          <span key={f} className={ui.floor === f ? 'is-here' : ''}>{f}{i < FLOORS.length - 1 ? ' / ' : ''}</span>
-        ))}
+      <p className="tw-caption" aria-hidden="true">
+        <span className="tw-caption-k">{ui.kicker}</span>
+        <span>{ui.line}</span>
       </p>
+      <div className="tw-prompt">
+        <span className="tw-prompt-label" aria-hidden="true">{ui.prompt}</span>
+        {/* the elevator's buttons: a click glides the cabin and the camera to that floor */}
+        <nav className="tw-floors" aria-label="Elevator">
+          {FLOORS.map((f) => (
+            <button key={f} type="button" className={ui.floor === f ? 'is-here' : ''} aria-current={ui.floor === f ? 'location' : undefined} aria-label={FLOOR_NAME[f]} onClick={() => nav.go(FLOOR_ACT[f])}>
+              {f}
+            </button>
+          ))}
+        </nav>
+      </div>
       <SoundPill />
       {flapOn && ui.floor && (
         <div className="tw-flap">
@@ -430,7 +429,12 @@ function Elevation({ live }: { live: boolean }) {
     const id = window.setInterval(() => setY(Math.round(towerLive.camY)), 250)
     return () => clearInterval(id)
   }, [live])
-  return <p className="tw-bubble glass">TOWER 600 M // DECK {y} M</p>
+  return (
+    <p className="tw-bubble glass">
+      <span className="tw-bubble-k">TOWER 600 M</span>
+      <span>ELEVATION {y} M</span>
+    </p>
+  )
 }
 
 function Rooftop({ live = false }: { live?: boolean }) {
@@ -446,10 +450,12 @@ function Rooftop({ live = false }: { live?: boolean }) {
   )
 }
 
-/** A floor's glass card; its title widens to the desk's rank as the cabin arrives (600 ms). */
-function FloorCard({ rank, from, title, sub, on, children }: { rank: Rank; from: Rank; title: string; sub: string; on: boolean; children: ReactNode }) {
+/** A floor's glass card: the floor as an over-title, the desk's rank as the title, which widens to the rank as
+ *  the cabin arrives (600 ms). */
+function FloorCard({ rank, from, floor, title, sub, on, children }: { rank: Rank; from: Rank; floor: string; title: string; sub: string; on: boolean; children: ReactNode }) {
   return (
     <article className="tw-floor glass glass--liquid">
+      <p className="tw-kicker">{floor}</p>
       <h2 className="tw-floor-title" style={rankStyle(on ? rank : from)}>{title}</h2>
       <p className="tw-floor-sub">{sub}</p>
       {children}
@@ -494,7 +500,7 @@ function FloorOne({ on, setPlayed }: { on: boolean; setPlayed: (p: Played) => vo
     return () => removeEventListener('keydown', key)
   }, [on])
   return (
-    <FloorCard rank="analyst" from="associate" title="FLOOR 01 · ANALYST" sub="YOUR FIRST DEAL · 15 SECONDS" on={on}>
+    <FloorCard rank="analyst" from="associate" floor="FLOOR 01" title="ANALYST" sub="YOUR FIRST DEAL IN 15 SECONDS" on={on}>
       <div ref={wrap} className="tw-deal">
         <FirstDealCard
           reduced={false}
@@ -552,10 +558,10 @@ function FloorTwo({ on }: { on: boolean }) {
     siteSound.play((s) => (o === BLITZ.answer ? s.correct(1) : s.wrong()))
   }
   return (
-    <FloorCard rank="associate" from="analyst" title="FLOOR 02 · ASSOCIATE" sub="BLITZ MODE // 60 SECONDS. EVERY ANSWER COUNTS." on={on}>
+    <FloorCard rank="associate" from="analyst" floor="FLOOR 02" title="ASSOCIATE" sub="BLITZ MODE. 60 SECONDS, EVERY ANSWER COUNTS." on={on}>
       <div className="tw-blitz">
         <div className="tw-blitz-head">
-          <span className="tw-tag">DEMO · NO XP</span>
+          <span className="tw-tag">DEMO, NO XP</span>
           <svg className="tw-ring" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label={`${Math.ceil(left)} seconds left`}>
             <circle cx="32" cy="32" r={R} className="tw-ring-track" />
             <circle cx="32" cy="32" r={R} className="tw-ring-bar" strokeDasharray={C} strokeDashoffset={C * (1 - left / BLITZ_SECONDS)} transform="rotate(-90 32 32)" />
@@ -601,7 +607,7 @@ function FloorThree({ on }: { on: boolean }) {
   const { me } = useApp() as unknown as { me: { profile?: { points?: number } } | null }
   const xp = me?.profile?.points ?? 0
   return (
-    <FloorCard rank="vp" from="associate" title="FLOOR 03 · VICE PRESIDENT" sub="VAULT & RANK" on={on}>
+    <FloorCard rank="vp" from="associate" floor="FLOOR 03" title="VICE PRESIDENT" sub="VAULT AND RANK" on={on}>
       <p className="tw-floor-line">Every deal you close stays in your Vault.</p>
       <div className="tw-vault" aria-label="Vault preview">
         <figure>
@@ -679,11 +685,11 @@ function Ticket({ played, nav }: { played: Played; nav: Nav }) {
   return (
     <div className="tw-printer" aria-label="Deal ticket">
       <div className="tw-printer-slot" aria-hidden="true" />
-      <p className="tw-ticket">
-        {played
-          ? `DEAL #${k.number} // ${k.type} // ${k.value} · ${k.status} // ${played.seconds.toFixed(1)} S`
-          : `SAMPLE TICKET // DEAL #${k.number} // ${k.type} // ${k.value}`}
-      </p>
+      <dl className="tw-ticket">
+        <div><dt>{played ? 'DEAL' : 'SAMPLE TICKET'}</dt><dd>#{k.number}</dd></div>
+        <div><dt>{k.type}</dt><dd>{k.value}</dd></div>
+        {played && <div><dt>{k.status}</dt><dd>{played.seconds.toFixed(1)} S</dd></div>}
+      </dl>
       {!played && (
         <button type="button" className="tw-link" onClick={() => nav.go('analyst')}>Play it on Floor 01</button>
       )}
@@ -693,13 +699,13 @@ function Ticket({ played, nav }: { played: Played; nav: Nav }) {
 
 function Penthouse({ nav, played }: { nav: Nav; played: Played }) {
   return (
-    <div className="tw-ph" id="tw-plans">
-      <p className="tw-kicker">PENTHOUSE · MANAGING DIRECTOR</p>
+    <div className="tw-ph" id="tw-plans" data-lenis-prevent>
+      <p className="tw-kicker">SUMMIT PENTHOUSE</p>
+      <p className="tw-kicker tw-kicker--line">MANAGING DIRECTOR</p>
       <h2 id="tw-plans-title" className="tw-ph-title" style={rankStyle('md')} tabIndex={-1}>START FREE. UPGRADE WHEN YOU&apos;RE WINNING.</h2>
       <Plans />
       <p className="tw-ph-free">
-        <Link to="/start" className="tw-link">Start free</Link>
-        <span> · Prices in Indian rupees. Payments by Razorpay. See the <Link className="tw-link" to="/subscription-terms">subscription terms</Link>.</span>
+        <Link to="/start" className="tw-link">Start free</Link>. Prices in Indian rupees, payments by Razorpay. See the <Link className="tw-link" to="/subscription-terms">subscription terms</Link>.
       </p>
       <Ticket played={played} nav={nav} />
       <footer className="tw-foot">
@@ -758,7 +764,7 @@ function PosterLanding({ enter, played, setPlayed, resumeAt = null }: LandingPro
           </section>
         ))}
       </main>
-      <Hud ui={ACT_UI[act]} act={act} />
+      <Hud ui={ACT_UI[act]} act={act} nav={nav} />
     </div>
   )
 }

@@ -242,7 +242,7 @@ def wedge(name, y0, y1, half_top, z0, z1):
     return mesh_object(name, bm)
 
 
-def export(path, join=True):
+def export(path, join=True, budget=None):
     objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     if join:
         by_mat = {}
@@ -258,6 +258,8 @@ def export(path, join=True):
                 bpy.ops.object.join()
             group[0].name = mat
             group[0].data.name = mat
+            if budget and mat in budget:
+                decimate(group[0], budget[mat])
     bpy.ops.export_scene.gltf(
         filepath=path,
         export_format="GLB",
@@ -275,236 +277,496 @@ def export(path, join=True):
 
 
 # ---------------------------------------------------------------- Vale
+#
+# Tailoring, not tubes. Every garment is lofted (super-elliptic rings), subdivided at level 3, given its folds
+# (small ridges where cloth gathers: the crook of the elbow, the stacked cuff, the back of the knee, the break
+# of the trousers on the shoe, the shirt blousing over the belt), then fused into ONE continuous mesh by a voxel
+# remesh: no seams, no part floating off another. The jacket's V opening is cut afterwards (exact boolean),
+# lapels and collars are laid on as their own cloth layers, and each mesh is decimated to a web budget.
+# Chrome limbs are articulated: ball joints at the shoulder and elbow, three phalanges and two knuckles per
+# finger. The head is not here: at runtime the app's own Vale head (src/vale/valeShape.ts) sits on the neck.
 def vale_materials():
     MATS.clear()
-    material("chrome", token("--chrome-200"), metallic=1.0, roughness=0.04, clearcoat=1.0)
+    material("chrome", token("--chrome-200"), metallic=1.0, roughness=0.03, clearcoat=1.0)
+    material("steel", token("--chrome-300"), metallic=1.0, roughness=0.32)
     material("screen", token("--sky-2"), roughness=0.2, emission=token("--sky-2"), strength=1.5)
-    material("shirt", token("--fabric-oxford"), roughness=0.82)
-    material("jacket", token("--fabric-md"), roughness=0.86)
+    material("shirt", token("--fabric-oxford"), roughness=0.8)
+    material("jacket", token("--fabric-md"), roughness=0.84)
     material("vest", token("--fabric-md"), roughness=0.8)
-    material("trousers", token("--steel-800"), roughness=0.86)
-    material("dark", token("--void-2"), roughness=0.5, metallic=0.2)
-    material("light", token("--window-1"), roughness=0.6)
+    material("trousers", token("--steel-800"), roughness=0.84)
+    material("tie", token("--void-2"), roughness=0.45)
+    material("dark", token("--void-2"), roughness=0.4, metallic=0.2)
+    material("light", token("--window-1"), roughness=0.55)
 
 
 DESKS = {
-    #           width  stance  trousers         shirt               jacket            sleeves lapels tie    vest   hem
-    "analyst": (1.00, 0.10, "--steel-800", "--window-2", "--fabric-analyst", False, False, False, False, 0.90),
-    "associate": (1.06, 0.11, "--fabric-vp", "--fabric-oxford", None, False, False, True, False, 0),
-    "vp": (1.13, 0.14, "--steel-800", "--fabric-oxford", "--fabric-vp", True, True, False, False, 0.80),
-    "md": (1.20, 0.12, "--fabric-md", "--fabric-oxford", "--fabric-md", True, True, True, True, 0.79),
+    "analyst": dict(w=1.00, stance=0.105, trousers="--steel-800", shirt="--window-2", jacket="--fabric-analyst", kind="fleece", tie=False),
+    "associate": dict(w=1.03, stance=0.115, trousers="--fabric-vp", shirt="--fabric-oxford", jacket=None, kind="shirt", tie=True),
+    "vp": dict(w=1.07, stance=0.14, trousers="--steel-800", shirt="--fabric-oxford", jacket="--fabric-vp", kind="blazer", tie=False),
+    "md": dict(w=1.10, stance=0.13, trousers="--fabric-md", shirt="--fabric-oxford", jacket="--fabric-md", kind="suit", tie=True),
 }
 
-# torso rings (y, half width, half depth, z offset, squareness): hips → waist → V chest → shoulders → neck
+# torso rings (y, half width, half depth, z offset, squareness): hips → waist → chest → shoulders → neck.
+# A long, tapered V: narrow waist, open chest, sloped shoulders (an elegant figure, not a block).
 TORSO = [
-    (0.86, 0.158, 0.104, 0.000, 2.4),
-    (0.95, 0.152, 0.100, 0.002, 2.4),
-    (1.05, 0.142, 0.097, 0.004, 2.3),
-    (1.15, 0.160, 0.106, 0.006, 2.5),
-    (1.25, 0.186, 0.116, 0.010, 2.7),
-    (1.33, 0.203, 0.118, 0.010, 2.9),
-    (1.40, 0.210, 0.110, 0.004, 3.0),
-    (1.445, 0.188, 0.094, -0.002, 2.6),
-    (1.485, 0.120, 0.072, -0.004, 2.2),
-    (1.515, 0.064, 0.058, 0.000, 2.0),
+    (0.90, 0.150, 0.100, 0.000, 2.3),
+    (0.97, 0.146, 0.097, 0.002, 2.3),
+    (1.05, 0.134, 0.092, 0.004, 2.2),
+    (1.15, 0.148, 0.100, 0.008, 2.4),
+    (1.25, 0.170, 0.109, 0.012, 2.6),
+    (1.33, 0.186, 0.111, 0.010, 2.8),
+    (1.395, 0.193, 0.103, 0.004, 2.9),
+    (1.44, 0.172, 0.089, -0.002, 2.5),
+    (1.48, 0.110, 0.069, -0.004, 2.1),
+    (1.51, 0.061, 0.056, 0.000, 2.0),
 ]
-SHOULDER_Y = 1.405
+SHOULDER_Y = 1.385
 
 
-def torso_shell(name, w, grow, y0, y1):
+def torso_shell(name, w, grow, y0, y1, seg=32):
     """The torso, or a garment over it (`grow` metres outward), between heights y0 and y1."""
     rings = [r for r in TORSO if y0 - 1e-6 <= r[0] <= y1 + 1e-6]
+    if rings[0][0] > y0 + 1e-6:
+        rings.insert(0, (y0, *ring_at(y0)[1:]))
+    if rings[-1][0] < y1 - 1e-6:
+        rings.append((y1, *ring_at(y1)[1:]))
     pts = [(0, r[0], r[3]) for r in rings]
     radii = [(r[1] * w + grow, r[2] + grow) for r in rings]
     power = sum(r[4] for r in rings) / len(rings)
-    return loft(name, pts, radii, hint=(1, 0, 0), seg=28, power=power)
+    return loft(name, pts, radii, hint=(1, 0, 0), seg=seg, power=power)
+
+
+def ring_at(y):
+    for a, b in zip(TORSO, TORSO[1:]):
+        if a[0] <= y <= b[0]:
+            k = (y - a[0]) / (b[0] - a[0])
+            return tuple(a[i] + (b[i] - a[i]) * k for i in range(5))
+    return TORSO[0] if y < TORSO[0][0] else TORSO[-1]
 
 
 def front_z(y, grow=0.0):
-    for (ya, _wa, da, za, _), (yb, _wb, db, zb, _) in zip(TORSO, TORSO[1:]):
-        if ya <= y <= yb:
-            k = (y - ya) / (yb - ya)
-            return (da + (db - da) * k) + (za + (zb - za) * k) + grow
-    return 0.1 + grow
+    r = ring_at(y)
+    return r[2] + r[3] + grow
 
 
-def half_width(y, w, grow=0.0):
-    for (ya, wa, *_), (yb, wb, *_) in zip(TORSO, TORSO[1:]):
-        if ya <= y <= yb:
-            return (wa + (wb - wa) * (y - ya) / (yb - ya)) * w + grow
-    return 0.15 * w + grow
-
-
-def arm_pose(desk, pose, w):
-    sx = 0.2 * w + 0.018
-    if pose == "rooftop":
-        # hands joined at the small of the back; elbows out, clear of the jacket
-        return {
-            "L": ((sx + 0.05, 1.15, -0.10), (0.06, 0.99, -0.205)),
-            "R": ((-(sx + 0.05), 1.15, -0.10), (-0.05, 1.005, -0.215)),
-        }
-
-    def relaxed(side, out, fwd):
-        return ((side * (sx + out), 1.13, 0.01 + fwd * 0.4), (side * (sx + out - 0.01), 0.875, 0.05 + fwd))
-
-    if desk == "analyst":
-        # the coffee in the right hand, at the chest
-        return {"L": relaxed(1, 0.035, 0.02), "R": ((-(sx + 0.035), 1.15, 0.06), (-(sx - 0.07), 1.2, 0.31))}
-    if desk == "associate":
-        return {"L": relaxed(1, 0.045, 0.03), "R": relaxed(-1, 0.045, 0.03)}
-    if desk == "vp":
-        return {"L": relaxed(1, 0.075, 0.02), "R": relaxed(-1, 0.075, 0.02)}
-    return {"L": relaxed(1, 0.055, 0.04), "R": relaxed(-1, 0.055, 0.04)}
+def back_z(y, grow=0.0):
+    r = ring_at(y)
+    return -r[2] + r[3] - grow
 
 
 def lerp(a, b, k):
     return tuple(a[i] + (b[i] - a[i]) * k for i in range(3))
 
 
+def V3(p):
+    return Vector(p)
+
+
+def oriented_ellipsoid(name, c, u, v, n, r, seg=16, rings=10):
+    """An ellipsoid with radii r along the (three) axes u, v, n: a fold ridge, a knuckle, a pad."""
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=rings, radius=1.0)
+    U, Vv, Nn = bl(u).normalized(), bl(v).normalized(), bl(n).normalized()
+    M = Matrix((U * r[0], Vv * r[1], Nn * r[2])).transposed().to_4x4()
+    bmesh.ops.transform(bm, matrix=M, verts=bm.verts)
+    bmesh.ops.translate(bm, vec=bl(c), verts=bm.verts)
+    return mesh_object(name, bm)
+
+
+def capsule(name, a, b, r0, r1, seg=14):
+    """A limb segment a → b with rounded ends (radius r0 → r1)."""
+    A, B = V3(a), V3(b)
+    d = (B - A).normalized()
+    pts = [A - d * r0 * 0.7, A - d * r0 * 0.25, A, lerp(A, B, 0.5), B, B + d * r1 * 0.25, B + d * r1 * 0.7]
+    radii = [r0 * 0.35, r0 * 0.85, r0, (r0 + r1) / 2, r1, r1 * 0.85, r1 * 0.35]
+    return loft(name, [tuple(p) for p in pts], radii, seg=seg)
+
+
+def fuse(name, objs, mat, voxel=0.004, faces=9000, smooth=2):
+    """Join closed parts, voxel-remesh them into one continuous surface, relax it, decimate it, shade smooth."""
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    ob = objs[0]
+    ob.name = name
+    m = ob.modifiers.new("remesh", "REMESH")
+    m.mode = "VOXEL"
+    m.voxel_size = voxel
+    m.adaptivity = 0.0
+    m.use_smooth_shade = True
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    if smooth:
+        s = ob.modifiers.new("relax", "SMOOTH")
+        s.factor = 0.5
+        s.iterations = smooth
+        bpy.ops.object.modifier_apply(modifier=s.name)
+    decimate(ob, faces)
+    link(ob, mat)
+    return ob
+
+
+def decimate(ob, faces):
+    n = len(ob.data.polygons)
+    if n > faces:
+        d = ob.modifiers.new("budget", "DECIMATE")
+        d.ratio = faces / n
+        bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.modifier_apply(modifier=d.name)
+    for p in ob.data.polygons:
+        p.use_smooth = True
+    return ob
+
+
+def sub3(ob):
+    """Subdivision Surface level 3, applied (the cage → the smooth garment surface)."""
+    return finish(ob, subsurf=3)
+
+
+def folds_ring(prefix, center, axis, R, count, size, phase=0.0, keep=None):
+    """`count` small ridges around a ring (centre, axis, radius R): cuffs stacking, a shirt blousing over a belt."""
+    ax = V3(axis).normalized()
+    u, v = frame_three(ax)
+    out = []
+    for k in range(count):
+        a = phase + 2 * math.pi * k / count
+        radial = u * math.cos(a) + v * math.sin(a)
+        if keep and not keep(radial):
+            continue
+        c = V3(center) + radial * R
+        tangent = ax.cross(radial)
+        out.append(oriented_ellipsoid(f"{prefix}{k}", tuple(c), tuple(tangent), tuple(ax), tuple(radial), size))
+    return out
+
+
+def frame_three(d):
+    """Two unit vectors perpendicular to d, in three coords."""
+    hint = Vector((0, 1, 0)) if abs(d.y) < 0.9 else Vector((1, 0, 0))
+    u = (hint - d * hint.dot(d)).normalized()
+    return u, d.cross(u).normalized()
+
+
+def crook_folds(prefix, S, E, W, r, count=3):
+    """Ridges in the crook of a bent joint (elbow, knee): on the inner side, across the limb."""
+    S, E, W = V3(S), V3(E), V3(W)
+    a, b = (S - E).normalized(), (W - E).normalized()
+    inner = a + b
+    if inner.length < 0.15:  # a straight limb still gathers a little cloth at the back
+        inner = Vector((0, 0, -1)) - a * a.z
+    inner.normalize()
+    axis = (b - a).normalized()
+    out = []
+    for k in range(count):
+        o = (k - (count - 1) / 2) * 0.024
+        c = E + inner * r * 0.92 + axis * o
+        across = axis.cross(inner).normalized()
+        out.append(oriented_ellipsoid(f"{prefix}{k}", tuple(c), tuple(across), tuple(axis), tuple(inner), (r * 0.62 - abs(o) * 0.6, 0.006, 0.007)))
+    return out
+
+
+# ---- arms and hands
+def arm_pose(desk, pose, w):
+    """Per arm (L = +x, the figure's left; R = −x): shoulder S, elbow E, wrist W, the hand's direction d (wrist →
+    fingers), its palm normal n, the thumb's side, and the fingers' curl (rad per joint)."""
+    sx = 0.19 * w
+    S = {"L": (sx, SHOULDER_Y, -0.012), "R": (-sx, SHOULDER_Y, -0.012)}
+    out = {}
+    for key, s in (("L", 1), ("R", -1)):
+        if pose == "rooftop":
+            # hands joined at the small of the back: the left hand's back against it, the right holding its wrist
+            if key == "L":
+                E, W = (s * (sx + 0.055), 1.13, -0.105), (0.05, 0.985, -0.19)
+                out[key] = dict(S=S[key], E=E, W=W, d=(-1, -0.25, -0.15), n=(0, 0.1, -1), thumb=(0, 1, 0), curl=0.45)
+            else:
+                E, W = (s * (sx + 0.055), 1.13, -0.105), (-0.045, 0.975, -0.2)
+                out[key] = dict(S=S[key], E=E, W=W, d=(1, -0.15, -0.2), n=(0, 0.1, 1), thumb=(0, 1, 0), curl=0.95)
+        elif pose == "penthouse":
+            # sovereign: feet apart, hands loosely clasped in front at the jacket's last button
+            if key == "L":
+                E, W = (s * (sx + 0.04), 1.115, 0.0), (0.06, 0.965, front_z(0.97, 0.06))
+                out[key] = dict(S=S[key], E=E, W=W, d=(-1, -0.35, 0.1), n=(0, 0.15, -1), thumb=(0, 1, 0), curl=0.4)
+            else:
+                E, W = (s * (sx + 0.04), 1.115, 0.0), (-0.06, 0.955, front_z(0.96, 0.085))
+                out[key] = dict(S=S[key], E=E, W=W, d=(1, -0.3, 0.05), n=(0, 0.1, -1), thumb=(0, 1, 0), curl=0.75)
+        elif desk == "analyst":
+            # the tablet, held in both hands at the chest, tilted toward the visor
+            E, W = (s * (sx + 0.025), 1.12, -0.005), (s * 0.15, 1.075, 0.235)
+            out[key] = dict(S=S[key], E=E, W=W, d=(-s * 0.2, 0.05, 1), n=(-s, 0.45, 0), thumb=(0, 1, 0), curl=0.55)
+        elif desk == "vp":
+            # assured: both hands in the trouser pockets, elbows easy
+            E, W = (s * (sx + 0.075), 1.105, -0.055), (s * 0.135, 0.93, 0.055)
+            out[key] = dict(S=S[key], E=E, W=W, d=(0, -1, 0.2), n=(-s, 0, 0), thumb=(0, 0, 1), curl=0.3, hidden=True)
+        else:
+            fwd = 0.05 if desk == "associate" else 0.035
+            E, W = (s * (sx + 0.028), 1.1, -0.02), (s * (sx + 0.01), 0.855, fwd)
+            out[key] = dict(S=S[key], E=E, W=W, d=(s * 0.08, -1, 0.1), n=(-s, 0, 0.2), thumb=(0, 0, 1), curl=0.32)
+    return out
+
+
+def chrome_arm(key, a):
+    """Shoulder ball, upper arm, elbow ball, forearm, wrist: articulated chrome, each part its own smooth solid."""
+    S, E, W = V3(a["S"]), V3(a["E"]), V3(a["W"])
+    parts = [
+        finish(capsule(f"upper{key}", tuple(S), tuple(E), 0.048, 0.04, seg=16), subsurf=2),
+        finish(capsule(f"fore{key}", tuple(E), tuple(W), 0.039, 0.03, seg=16), subsurf=2),
+        finish(ellipsoid(f"elbow{key}", tuple(E), (0.043, 0.043, 0.043), seg=20, rings=12), subsurf=1),
+        finish(ellipsoid(f"shball{key}", tuple(S - Vector((math.copysign(0.012, S.x), 0.008, 0))), (0.042, 0.042, 0.042), seg=20, rings=12), subsurf=1),
+        finish(ellipsoid(f"wrist{key}", tuple(W), (0.029, 0.029, 0.029), seg=16, rings=10), subsurf=1),
+    ]
+    for p in parts:
+        link(p, "chrome")
+    return parts
+
+
+def chrome_hand(key, a):
+    """Palm, four fingers of three phalanges with knuckle balls, a two-joint thumb: an articulated chrome hand."""
+    W = V3(a["W"])
+    d = V3(a["d"]).normalized()
+    n = V3(a["n"])
+    n = (n - d * n.dot(d)).normalized()          # palm normal ⟂ d
+    lat = d.cross(n).normalized()
+    side = 1.0 if lat.dot(V3(a["thumb"])) >= 0 else -1.0
+    lat *= side                                   # +lat: the thumb's side
+    curl = a["curl"]
+    base = W + d * 0.012
+    knuckles = base + d * 0.088
+    palm = loft(f"palm{key}", [tuple(base - d * 0.006), tuple(base + d * 0.03), tuple(base + d * 0.07), tuple(knuckles)],
+                [(0.03, 0.013), (0.038, 0.0145), (0.042, 0.0135), (0.04, 0.012)], hint=tuple(lat), seg=16, power=2.6)
+    parts = [finish(palm, subsurf=2)]
+
+    def bend(vec, ang):
+        q = Matrix.Rotation(-ang, 3, lat)          # curls toward the palm (−n side of d)
+        return (q @ vec).normalized()
+
+    for i, (o, ln, r) in enumerate(((0.029, 0.078, 0.0098), (0.0098, 0.086, 0.0102), (-0.0098, 0.081, 0.0098), (-0.028, 0.064, 0.0088))):
+        p = knuckles + lat * o - n * 0.002
+        dirv = d.copy()
+        for j, frac in enumerate((0.45, 0.32, 0.23)):
+            dirv = bend(dirv, curl * (0.7 if j == 0 else 1.0))
+            q = p + dirv * ln * frac
+            rr = r * (1.0 - 0.12 * j)
+            parts.append(finish(capsule(f"ph{key}{i}{j}", tuple(p), tuple(q), rr, rr * 0.92, seg=10), subsurf=1))
+            parts.append(finish(ellipsoid(f"kn{key}{i}{j}", tuple(p), (rr * 1.08,) * 3, seg=12, rings=8), subsurf=0))
+            p = q
+    t0 = base + d * 0.022 + lat * 0.03 + n * 0.006
+    tdir = (d * 0.55 + lat * 0.55 + n * 0.45).normalized()
+    p = t0
+    for j, ln in enumerate((0.04, 0.032)):
+        tdir = bend(tdir, curl * 0.6)
+        q = p + tdir * ln
+        parts.append(finish(capsule(f"th{key}{j}", tuple(p), tuple(q), 0.0118 - j * 0.0012, 0.0104 - j * 0.001, seg=10), subsurf=1))
+        parts.append(finish(ellipsoid(f"tk{key}{j}", tuple(p), (0.0125,) * 3, seg=12, rings=8), subsurf=0))
+        p = q
+    for o in parts:
+        link(o, "chrome")
+    return parts
+
+
+def sleeve_path(a, end_k):
+    """Shoulder → elbow → `end_k` of the forearm, rounded at the elbow so the rings never pinch."""
+    S, E, W = V3(a["S"]), V3(a["E"]), V3(a["W"])
+    out = (E - (S + W) / 2)
+    bulge = out.normalized() * 0.008 if out.length > 1e-4 else Vector()
+    return [tuple(S + (E - S) * k) for k in (0.0, 0.35, 0.72)] + [tuple(E + bulge)] + [tuple(E + (W - E) * k) for k in (0.3, end_k * 0.7, end_k)]
+
+
 def build_vale(desk, pose):
     reset()
     vale_materials()
-    w, stance, trousers, shirt, jacket, sleeves, lapels, tie, vest3, hem = DESKS[desk]
-    bpy.data.materials["shirt"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = token(shirt)
-    bpy.data.materials["trousers"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = token(trousers)
-    if jacket:
-        bpy.data.materials["jacket"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = token(jacket)
+    D = DESKS[desk]
+    w, stance = D["w"], D["stance"]
+    bpy.data.materials["shirt"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = token(D["shirt"])
+    bpy.data.materials["trousers"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = token(D["trousers"])
+    if D["jacket"]:
+        bpy.data.materials["jacket"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = token(D["jacket"])
+    if pose == "penthouse":
+        stance += 0.03  # the summit's stance: feet a touch wider
 
-    # ---- neck only: the head is the app's own Vale (src/vale/valeShape.ts), mounted on it at runtime so the
-    # face (pebble, visor band, eyes) is the very same shape and shader as in /app and /start
-    link(finish(loft("neck", [(0, 1.47, 0.0), (0, 1.58, 0.008), (0, 1.66, 0.012)], [0.05, 0.047, 0.044], seg=20)), "chrome")
+    # ---- articulated chrome neck (the head is mounted on it at runtime)
+    link(sub3(loft("neck", [(0, 1.46, 0.0), (0, 1.56, 0.007), (0, 1.66, 0.012)], [0.047, 0.044, 0.042], seg=20)), "chrome")
+    for k, y in enumerate((1.555, 1.6)):
+        link(finish(torus(f"neckring{k}", (0, y, 0.007), (0, 1, 0.08), 0.045, 0.0045, seg=28, ring_seg=8), subsurf=1), "chrome")
 
-    # ---- torso (the shirt) and hips (trousers)
-    link(finish(torso_shell("shirt_torso", w, 0.0, 0.86, 1.515)), "shirt")
-    link(finish(torso_shell("hips", w, 0.008, 0.86, 1.05)), "trousers")
-
-    # ---- legs (trousers) and shoes
+    # ---- trousers: one continuous garment (seat, two tailored legs, front creases, folds, the break on the shoe)
+    tparts = [sub3(torso_shell("hips", w, 0.01, 0.84, 1.08))]
     for side in (1, -1):
-        hip = (side * 0.085, 0.9, 0.0)
-        knee = (side * (0.085 + stance) / 2 + side * 0.01, 0.5, 0.012)
-        ankle = (side * stance, 0.1, -0.005)
-        link(finish(loft(f"leg{side}", [hip, lerp(hip, knee, 0.5), knee, lerp(knee, ankle, 0.45), ankle], [0.094, 0.086, 0.07, 0.068, 0.058], hint=(1, 0, 0), seg=22)), "trousers")
-        shoe = loft(f"shoe{side}", [(side * stance, 0.05, -0.07), (side * stance, 0.055, 0.02), (side * stance * 1.02, 0.045, 0.12), (side * stance * 1.04, 0.035, 0.18)],
-                    [(0.045, 0.045), (0.05, 0.05), (0.046, 0.037), (0.034, 0.026)], hint=(1, 0, 0), seg=20, power=2.6)
-        link(finish(shoe), "dark")
+        hip = (side * 0.082 * w, 0.96, 0.0)
+        knee = (side * (0.07 + stance * 0.5), 0.5, 0.014)
+        hem = (side * stance, 0.075, 0.0)
+        tparts.append(sub3(loft(f"leg{side}", [hip, lerp(hip, knee, 0.45), knee, lerp(knee, hem, 0.5), hem],
+                                [0.092 * w, 0.082 * w, 0.067, 0.064, 0.063], hint=(1, 0, 0), seg=24, power=2.15)))
+        # the front crease: a fine ridge from the waistband pleat to the hem
+        for k in range(6):
+            p = lerp(lerp(hip, knee, 0.15), hem, k / 5)
+            r = 0.09 - (0.09 - 0.064) * min(1, (0.96 * 0.85 - p[1]) / 0.75) if p[1] < 0.85 else 0.088
+            tparts.append(oriented_ellipsoid(f"crease{side}{k}", (p[0], p[1], p[2] + r * 0.93), (1, 0, 0), (0, 1, 0), (0, 0, 1), (0.004, 0.09, 0.006)))
+        # the back of the knee and the break over the shoe
+        tparts += crook_folds(f"kneef{side}", lerp(hip, knee, 0.5), knee, lerp(knee, hem, 0.5), 0.068, count=2)
+        tparts.append(oriented_ellipsoid(f"brk{side}", (hem[0], 0.12, hem[2] + 0.05), (1, 0, 0), (0, 1, 0.3), (0, -0.3, 1), (0.04, 0.012, 0.012)))
+    fuse("trousers", tparts, "trousers", voxel=0.0042, faces=9000)
+    # a fine belt over the waistband (shirt-only desks show it; under a jacket it is barely seen)
+    link(finish(torso_shell("belt", w, 0.0135, 1.035, 1.07), subsurf=1), "dark")
+    link(finish(box("buckle", (0, 1.052, front_z(1.052, 0.016)), (0.046, 0.032, 0.008)), subsurf=0, bevel=0.003), "steel")
 
-    # ---- arms: chrome limbs, sleeves, hands
+    # ---- shoes: oxfords with a flat sole and a toe cap
+    for side in (1, -1):
+        x = side * stance
+        shoe = loft(f"shoe{side}", [(x, 0.06, -0.07), (x, 0.064, -0.01), (x * 1.01, 0.058, 0.07), (x * 1.03, 0.045, 0.15), (x * 1.04, 0.032, 0.2)],
+                    [(0.041, 0.05), (0.047, 0.05), (0.047, 0.042), (0.041, 0.03), (0.026, 0.02)], hint=(1, 0, 0), seg=22, power=2.5)
+        shoe = sub3(shoe)
+        for v in shoe.data.vertices:  # the sole: flat on the ground
+            if v.co.z < 0.004:
+                v.co.z = 0.004 + (v.co.z - 0.004) * 0.08
+        link(decimate(shoe, 1600), "dark")
+        link(finish(loft(f"sole{side}", [(x, 0.006, -0.08), (x * 1.04, 0.006, 0.205)], [(0.043, 0.006), (0.03, 0.006)], hint=(1, 0, 0), seg=18, power=3.0), subsurf=2), "dark")
+
+    # ---- arms, hands
     arms = arm_pose(desk, pose, w)
-    sx = 0.2 * w + 0.018
-    for key, side in (("L", 1), ("R", -1)):
-        S = (side * sx, SHOULDER_Y, -0.005)
-        E, W = arms[key]
-        upper = [S, lerp(S, E, 0.45), E]
-        fore = [E, lerp(E, W, 0.35), W]
-        link(finish(loft(f"upper{key}", upper, [0.054, 0.058, 0.045], seg=20)), "chrome")
-        link(finish(loft(f"fore{key}", fore, [0.045, 0.047, 0.034], seg=20)), "chrome")
-        link(finish(ellipsoid(f"elbow{key}", E, (0.046, 0.046, 0.046), seg=20, rings=12), subsurf=1), "chrome")
-        # hand: palm then mitten fingers, thumb forward; wide across the forward axis
-        d = Vector(W) - Vector(E)
-        d.normalize()
-        wrist = Vector(W)
-        palm_end = wrist + d * 0.085
-        tip = wrist + d * 0.165
-        link(finish(loft(f"hand{key}", [tuple(wrist), tuple(wrist + d * 0.03), tuple(palm_end)],
-                         [(0.024, 0.034), (0.026, 0.044), (0.023, 0.046)], hint=(side, 0, 0), seg=18, power=2.4)), "chrome")
-        # four fingers across the palm's width, two phalanges each, curling slightly toward the palm (−side x)
-        lat = d.cross(Vector((side, 0, 0)))
-        if lat.length < 1e-3:
-            lat = Vector((0, 0, 1))
-        lat.normalize()
-        curl = Vector((-side, 0, 0))
-        for o, ln in ((-0.03, 0.062), (-0.01, 0.074), (0.01, 0.078), (0.03, 0.068)):
-            f0 = palm_end - d * 0.006 + lat * o
-            f1 = f0 + d * ln * 0.55 + curl * 0.006
-            f2 = f1 + d * ln * 0.45 + curl * 0.014
-            link(finish(loft(f"finger{key}{o}", [tuple(f0), tuple(f1), tuple(f2)], [0.0105, 0.0095, 0.0075], seg=10)), "chrome")
-        thumb0 = wrist + d * 0.035 + lat * 0.034
-        thumb1 = thumb0 + d * 0.035 + lat * 0.018 + curl * 0.006
-        link(finish(loft(f"thumb{key}", [tuple(thumb0), tuple(thumb1), tuple(thumb1 + d * 0.03 + curl * 0.012)], [0.0125, 0.011, 0.0085], seg=12)), "chrome")
-        if sleeves:
-            cuff_at = lerp(E, W, 0.86)
-            fab = "jacket"
-            link(finish(loft(f"sleeveU{key}", upper, [0.072, 0.075, 0.066], seg=22, caps=(False, False))), fab)
-            link(finish(loft(f"sleeveF{key}", [E, lerp(E, W, 0.4), cuff_at], [0.066, 0.064, 0.058], seg=22, caps=(False, False))), fab)
-            link(finish(ellipsoid(f"sleeveE{key}", E, (0.066, 0.066, 0.066), seg=22, rings=14), subsurf=1), fab)
-            link(finish(loft(f"cuff{key}", [lerp(E, W, 0.84), lerp(E, W, 0.93)], [0.048, 0.046], seg=20, caps=(False, False))), "shirt")
-            link(finish(ellipsoid(f"shoulderpad{key}", (side * (sx - 0.01), SHOULDER_Y + 0.006, -0.005), (0.072, 0.05, 0.074), seg=22, rings=14), subsurf=1), fab)
-        else:
-            # shirt sleeve rolled above the elbow (associate, analyst): a short sleeve and a soft rolled cuff
-            end = lerp(S, E, 0.8)
-            link(finish(loft(f"sleeve{key}", [S, lerp(S, E, 0.4), end], [0.064, 0.062, 0.058], seg=22, caps=(False, False))), "shirt")
-            link(finish(ellipsoid(f"shoulder{key}", (side * (sx - 0.01), SHOULDER_Y + 0.004, -0.005), (0.066, 0.05, 0.068), seg=22, rings=14), subsurf=1), "shirt")
-            link(finish(torus(f"roll{key}", end, tuple(Vector(E) - Vector(S)), 0.058, 0.014)), "shirt")
-        if desk == "associate" and key == "L":
-            at = lerp(E, W, 0.88)
-            link(finish(torus("watch", at, tuple(d), 0.042, 0.008), subsurf=0), "dark")
-            face = Vector(at) + Vector((side * 0.0, 0.0, 0.0))
-            link(finish(loft("watchface", [tuple(face + Vector((side * 0.036, 0, 0))), tuple(face + Vector((side * 0.05, 0, 0)))], [0.019, 0.019], seg=20), subsurf=0), "chrome")
-        if desk == "analyst" and key == "R":
-            # a trading tablet resting on the fingers, screen tilted up toward the visor
-            a = 2.25
-            n = Vector((0, -math.sin(a), math.cos(a)))
-            c = Vector(W) + d * 0.075 + Vector((side * -0.06, 0.012, 0.0)) - n * 0.012
-            link(finish(box("tablet", tuple(c), (0.24, 0.165, 0.009), rot=(a, 0, 0)), subsurf=0, bevel=0.004), "dark")
-            link(finish(box("tabletscreen", tuple(c + n * 0.0048), (0.222, 0.147, 0.001), rot=(a, 0, 0)), subsurf=0), "screen")
+    for key in ("L", "R"):
+        chrome_arm(key, arms[key])
+        if not arms[key].get("hidden"):
+            chrome_hand(key, arms[key])
 
-    # ---- shirt collar (and tie)
-    collar_open = not tie
-    link(finish(loft("collarband", [(0, 1.49, -0.004), (0, 1.535, -0.002)], [(0.07, 0.066), (0.066, 0.062)], seg=24, caps=(False, False))), "shirt")
+    # ---- the shirt: tucked in (it starts inside the trousers), sleeves per desk, collar
+    sparts = [sub3(torso_shell("shirt_torso", w, 0.0, 1.0, 1.515))]
+    rolled = D["kind"] == "shirt"
+    for key in ("L", "R"):
+        a = arms[key]
+        if rolled:
+            # sleeve rolled above the elbow: a short sleeve, then a thick soft roll
+            S, E = V3(a["S"]), V3(a["E"])
+            end = S + (E - S) * 0.78
+            sparts.append(sub3(loft(f"sleeve{key}", [tuple(S), tuple(S + (E - S) * 0.4), tuple(end)], [0.062, 0.06, 0.056], seg=22)))
+            sparts.append(sub3(torus(f"roll{key}", tuple(end + (E - S).normalized() * 0.008), tuple(E - S), 0.056, 0.016, seg=28, ring_seg=10)))
+            sparts += folds_ring(f"rollf{key}", tuple(end + (E - S).normalized() * 0.008), tuple(E - S), 0.07, 6, (0.016, 0.006, 0.005))
+            sparts.append(finish(ellipsoid(f"shoulder{key}", (a["S"][0] * 0.95, SHOULDER_Y + 0.004, -0.012), (0.064, 0.05, 0.066), seg=22, rings=14), subsurf=2))
+            if key == "L":
+                # the brushed-steel watch on the left wrist: a case, a crystal, a bracelet
+                Wv, Ev = V3(a["W"]), V3(a["E"])
+                at = Wv + (Ev - Wv).normalized() * 0.035
+                link(finish(torus("watchband", tuple(at), tuple(Wv - Ev), 0.034, 0.0065, seg=28, ring_seg=8), subsurf=1), "steel")
+                out = Vector((1, 0, 0.35)).normalized()
+                link(finish(loft("watchcase", [tuple(at + out * 0.03), tuple(at + out * 0.042)], [0.016, 0.016], seg=24), subsurf=0, bevel=0.002), "steel")
+                link(finish(loft("watchface", [tuple(at + out * 0.042), tuple(at + out * 0.0435)], [0.013, 0.013], seg=24), subsurf=0), "dark")
+        elif D["kind"] in ("fleece",):
+            # long shirt sleeves with buttoned cuffs (under the sleeveless fleece)
+            path = sleeve_path(a, 0.9)
+            sparts.append(sub3(loft(f"sleeve{key}", path, [0.06, 0.058, 0.055, 0.052, 0.048, 0.045, 0.043], seg=22)))
+            sparts += crook_folds(f"elf{key}", a["S"], a["E"], a["W"], 0.052, count=3)
+            sparts.append(finish(ellipsoid(f"shoulder{key}", (a["S"][0] * 0.95, SHOULDER_Y + 0.004, -0.012), (0.064, 0.05, 0.066), seg=22, rings=14), subsurf=2))
+            cuff_c = lerp(a["E"], a["W"], 0.9)
+            sparts.append(sub3(loft(f"cuff{key}", [lerp(a["E"], a["W"], 0.84), lerp(a["E"], a["W"], 0.97)], [0.046, 0.045], seg=20)))
+            sparts += folds_ring(f"cufff{key}", lerp(a["E"], a["W"], 0.8), tuple(V3(a["W"]) - V3(a["E"])), 0.049, 5, (0.014, 0.005, 0.005))
+    if rolled:
+        # the shirt blousing softly over the belt
+        sparts += folds_ring("blouse", (0, 1.088, 0.004), (0, 1, 0), 0.142 * w, 14, (0.026, 0.012, 0.007), phase=0.2)
+    shirt = fuse("shirt", sparts, "shirt", voxel=0.0038, faces=9500)
+    if desk == "vp":
+        # the open collar: the top buttons undone, chrome under it
+        link(finish(ellipsoid("chest", (0, 1.43, 0.01), (0.07, 0.07, 0.07), seg=20, rings=12), subsurf=1), "chrome")
+        cut(shirt, wedge("open", 1.4, 1.53, 0.045, 0.0, 0.3))
+    # collar: a stand around the neck and two crisp points (Solidify gives the cloth its thickness)
+    band = loft("collarband", [(0, 1.485, -0.004), (0, 1.54, -0.003)], [(0.066, 0.062), (0.062, 0.058)], seg=28, caps=(False, False))
+    sol = band.modifiers.new("thick", "SOLIDIFY")
+    sol.thickness = 0.004
+    link(finish(band, subsurf=2), "shirt")
+    open_collar = not D["tie"]
     for side in (1, -1):
-        spread = 0.5 if collar_open else 0.3
-        link(finish(box(f"collarpt{side}", (side * 0.036, 1.5, front_z(1.5) + 0.004), (0.06, 0.048, 0.008), rot=(-0.55, 0, side * spread)), subsurf=1, bevel=0.003), "shirt")
-    if tie:
-        zt = front_z(1.4) + 0.004
-        link(finish(box("knot", (0, 1.488, front_z(1.488) + 0.012), (0.034, 0.03, 0.02)), subsurf=1, bevel=0.004), "dark")
-        pts = [(0, 1.47, front_z(1.47) + 0.006), (0, 1.36, front_z(1.36) + 0.006), (0, 1.22, front_z(1.22) + 0.006), (0, 1.1, front_z(1.1) + 0.006)]
-        link(finish(loft("tie", pts, [(0.018, 0.004), (0.024, 0.004), (0.03, 0.004), (0.026, 0.004)], hint=(1, 0, 0), seg=12, power=3.0), subsurf=1), "dark")
+        spread = 0.62 if open_collar else 0.32
+        link(finish(box(f"collarpt{side}", (side * 0.037, 1.497, front_z(1.497) + 0.006), (0.058, 0.05, 0.005), rot=(-0.6, 0, side * spread)), subsurf=1, bevel=0.002), "shirt")
+    if D["tie"]:
+        link(finish(loft("knot", [(0, 1.505, front_z(1.5) + 0.012), (0, 1.47, front_z(1.47) + 0.014)], [(0.018, 0.011), (0.012, 0.009)], seg=16, power=2.4), subsurf=2), "tie")
+        pts = [(0, 1.468, front_z(1.468) + 0.008), (0, 1.36, front_z(1.36) + 0.007), (0, 1.22, front_z(1.22) + 0.007), (0, 1.1, front_z(1.1) + 0.006), (0, 1.075, front_z(1.075) + 0.006)]
+        link(finish(loft("tie", pts, [(0.016, 0.003), (0.024, 0.003), (0.032, 0.003), (0.034, 0.003), (0.004, 0.003)], hint=(1, 0, 0), seg=12, power=3.2), subsurf=2), "tie")
 
-    # ---- garments
-    if desk == "analyst":
-        # sleeveless fleece vest: zip, stand-up collar, lanyard and badge
-        vest = torso_shell("fleece", w, 0.02, hem, 1.49)
-        link(finish(vest), "jacket")
-        link(finish(loft("fleececollar", [(0, 1.47, 0.0), (0, 1.55, 0.0)], [(0.085, 0.078), (0.078, 0.072)], seg=24, caps=(False, False)), subsurf=1), "jacket")
-        link(finish(box("zip", (0, 1.19, front_z(1.19, 0.02) + 0.003), (0.006, 0.56, 0.004)), subsurf=0), "chrome")
-        bz = front_z(1.25, 0.02) + 0.006
-        badge = box("badge", (0.0, 1.24, bz + 0.002), (0.062, 0.088, 0.006))
-        link(finish(badge, subsurf=0, bevel=0.003), "light")
+    # ---- the outer layer
+    if D["kind"] == "fleece":
+        # sleeveless zipped polar fleece: a stand-up collar fused to the body, a zip, the badge on its lanyard
+        vparts = [sub3(torso_shell("fleece", w, 0.022, 0.93, 1.495))]
+        vparts.append(sub3(loft("fleececollar", [(0, 1.46, -0.002), (0, 1.56, -0.002)], [(0.088, 0.08), (0.08, 0.073)], seg=26)))
+        vparts.append(oriented_ellipsoid("fleecehem", (0, 0.94, 0.003), (1, 0, 0), (0, 0, 1), (0, 1, 0), (0.152 * w + 0.024, 0.102 + 0.024, 0.012)))
+        fleece = fuse("fleece", vparts, "jacket", voxel=0.004, faces=7500)
+        cut(fleece, box("neckhole", (0, 1.56, 0.0), (0.1, 0.25, 0.09)))
+        link(finish(box("zip", (0, 1.24, front_z(1.24, 0.022) + 0.002), (0.006, 0.6, 0.004)), subsurf=0), "steel")
+        link(finish(box("zippull", (0.008, 1.5, front_z(1.47, 0.03) + 0.004), (0.012, 0.026, 0.004)), subsurf=0, bevel=0.002), "steel")
+        bz = front_z(1.26, 0.024) + 0.004
+        link(finish(box("badge", (0.07, 1.25, bz + 0.002), (0.058, 0.084, 0.005), rot=(-0.05, 0, 0.04)), subsurf=0, bevel=0.003), "light")
+        link(finish(box("badgeclip", (0.07, 1.296, bz + 0.004), (0.016, 0.012, 0.006)), subsurf=0, bevel=0.002), "steel")
         for side in (1, -1):
-            pts = [(side * 0.055, 1.52, 0.02), (side * 0.06, 1.44, front_z(1.44, 0.02) + 0.004), (side * 0.028, 1.33, front_z(1.33, 0.02) + 0.005), (side * 0.01, 1.29, bz)]
-            link(finish(loft(f"lanyard{side}", pts, [0.004] * 4, seg=8), subsurf=0), "dark")
-    if jacket and lapels:
+            pts = [(side * 0.06, 1.54, 0.03), (side * 0.064, 1.46, front_z(1.46, 0.026)), (0.07 + side * 0.018, 1.36, front_z(1.36, 0.028)), (0.07 + side * 0.004, 1.3, bz + 0.003)]
+            link(finish(loft(f"lanyard{side}", pts, [0.0035] * 4, seg=8), subsurf=1), "dark")
+        # the tablet between the hands, its screen tilted up toward the visor
+        a = 0.55
+        c = (0.0, 1.085, 0.315)
+        link(finish(box("tablet", c, (0.25, 0.012, 0.175), rot=(-a, 0, 0)), subsurf=0, bevel=0.005), "dark")
+        n = Vector((0, math.cos(-a), math.sin(-a)))
+        link(finish(box("tabletscreen", tuple(V3(c) + n * 0.0065), (0.232, 0.001, 0.158), rot=(-a, 0, 0)), subsurf=0), "screen")
+
+    if D["kind"] in ("blazer", "suit"):
+        hem = 0.79 if desk == "md" else 0.8
         top = 1.5
-        vtop = 0.072 if not vest3 else 0.078
-        vbottom = 1.03 if desk == "md" else 1.06
-        coat = torso_shell("coat", w, 0.024, hem, top)
+        jparts = [sub3(torso_shell("coat", w, 0.026, hem, top, seg=34))]
+        for key in ("L", "R"):
+            a = arms[key]
+            path = sleeve_path(a, 0.86)
+            jparts.append(sub3(loft(f"sleeve{key}", path, [0.072, 0.07, 0.066, 0.063, 0.06, 0.058, 0.056], seg=24)))
+            # structured shoulders: a pad, set on the torso, not inflated
+            # structured shoulders: a flat pad inside the cloth, squaring the line from collar to sleeve head
+            jparts.append(finish(oriented_ellipsoid(f"pad{key}", (a["S"][0] * 0.86, SHOULDER_Y + 0.006, -0.012), (1, -0.3, 0), (0, 0, 1), (0.3, 1, 0), (0.075, 0.07, 0.022)), subsurf=1))
+            jparts += crook_folds(f"elbow{key}", a["S"], a["E"], a["W"], 0.066, count=3)
+            jparts += folds_ring(f"cuffstack{key}", lerp(a["E"], a["W"], 0.74), tuple(V3(a["W"]) - V3(a["E"])), 0.062, 6, (0.018, 0.006, 0.006))
+        # the coat's back: two soft drag folds at the waist
+        for s in (1, -1):
+            jparts.append(oriented_ellipsoid(f"drag{s}", (s * 0.09 * w, 1.06, back_z(1.06, 0.03)), (0.3 * s, 1, 0), (1, -0.3 * s, 0), (0, 0, -1), (0.006, 0.07, 0.006)))
+        jparts.append(sub3(loft("coatcollar", [(0, 1.44, -0.012), (0, 1.535, -0.02)], [(0.094, 0.082), (0.083, 0.071)], seg=26)))
+        coat = fuse("jacket", jparts, "jacket", voxel=0.004, faces=12000)
+        vbottom = 1.035 if desk == "md" else 1.06
+        vtop = 0.075
         cut(coat, wedge("v", vbottom, top, vtop, 0.0, 0.3))
-        link(finish(coat, subsurf=1), "jacket")
-        # collar behind the neck
-        link(finish(loft("coatcollar", [(0, 1.44, -0.01), (0, 1.53, -0.02)], [(0.092, 0.08), (0.082, 0.07)], seg=24, caps=(False, False)), subsurf=1), "jacket")
-        # lapels: folded strips along each side of the V
+        cut(coat, box("neckhole", (0, 1.56, -0.01), (0.12, 0.22, 0.11)))
+        # lapels: folded cloth along each side of the V, widest at the notch, then the collar behind the neck
         for side in (1, -1):
-            y_a, y_b = vbottom + 0.02, top - 0.05
-            x_a, x_b = 0.0 + side * 0.012, side * (vtop + 0.005)
-            pts = [(x_a + (x_b - x_a) * k, y_a + (y_b - y_a) * k, front_z(y_a + (y_b - y_a) * k, 0.03)) for k in (0.0, 0.33, 0.66, 1.0)]
-            widths = [(0.012, 0.003), (0.03, 0.003), (0.042, 0.003), (0.03, 0.003)]
-            lap = loft(f"lapel{side}", [(p[0] + side * w2[0] * 0.9, p[1], p[2]) for p, w2 in zip(pts, widths)], widths, hint=(side, 0, 0.0), seg=10, power=3.0)
-            link(finish(lap, subsurf=1), "jacket")
-        # buttons below the V, pocket square on the left breast
-        for k, y in enumerate([vbottom - 0.01] + ([vbottom - 0.11] if desk == "vp" else [])):
-            link(finish(loft(f"button{k}", [(0, y, front_z(y, 0.024)), (0, y, front_z(y, 0.024) + 0.006)], [0.009, 0.009], seg=14), subsurf=0, bevel=0.002), "dark")
+            y_a, y_b = vbottom + 0.015, 1.44
+            pts, widths = [], []
+            for k in (0.0, 0.25, 0.5, 0.75, 1.0):
+                y = y_a + (y_b - y_a) * k
+                x = side * (0.012 + (vtop + 0.004 - 0.012) * (y - vbottom) / (top - vbottom))
+                wd = 0.012 + 0.05 * k ** 0.8
+                pts.append((x + side * wd * 0.85, y, front_z(y, 0.03)))
+                widths.append((wd, 0.0035))
+            lap = loft(f"lapel{side}", pts, widths, hint=(side, 0, 0.0), seg=12, power=3.2)
+            link(finish(lap, subsurf=2), "jacket")
+            # the notch: a small step where the lapel meets the collar
+            link(finish(box(f"notch{side}", (side * 0.1, 1.455, front_z(1.455, 0.028)), (0.05, 0.022, 0.006), rot=(-0.2, 0, side * 0.5)), subsurf=1, bevel=0.002), "jacket")
+            # the breast welt and the flap pockets
+            if side == -1 or desk == "vp":
+                pass
+        for s in (1, -1):
+            link(finish(box(f"flap{s}", (s * 0.085 * w, 0.93, front_z(0.93, 0.028)), (0.095, 0.035, 0.006), rot=(-0.05, s * 0.45, 0)), subsurf=1, bevel=0.002), "jacket")
+        link(finish(box("welt", (0.11 * w, 1.315, front_z(1.315, 0.029)), (0.085, 0.012, 0.005), rot=(-0.1, 0, 0.05)), subsurf=1, bevel=0.0015), "jacket")
+        for k, y in enumerate([vbottom - 0.012] + ([vbottom - 0.11] if desk == "vp" else [])):
+            link(finish(loft(f"button{k}", [(0, y, front_z(y, 0.026)), (0, y, front_z(y, 0.026) + 0.006)], [0.0095, 0.0095], seg=16), subsurf=0, bevel=0.002), "dark")
         if desk == "md":
-            pz = front_z(1.33, 0.026)
-            link(finish(box("pocketsquare", (0.125 * w, 1.335, pz + 0.002), (0.05, 0.026, 0.006), rot=(-0.1, 0, 0.06)), subsurf=0, bevel=0.002), "light")
-    if vest3:
-        waistcoat = torso_shell("waistcoat", w, 0.014, 0.9, 1.485)
-        cut(waistcoat, wedge("vv", 1.27, 1.44, 0.05, 0.0, 0.3))
-        link(finish(waistcoat, subsurf=1), "vest")
-        for k, y in enumerate((1.25, 1.19, 1.13, 1.07)):
-            link(finish(loft(f"vbutton{k}", [(0, y, front_z(y, 0.014)), (0, y, front_z(y, 0.014) + 0.004)], [0.006, 0.006], seg=12), subsurf=0), "dark")
+            pz = front_z(1.33, 0.03)
+            # the white pocket square, two crisp points above the welt
+            link(finish(box("pocketsquare", (0.11 * w, 1.335, pz + 0.001), (0.05, 0.024, 0.005), rot=(-0.1, 0, 0.05)), subsurf=0, bevel=0.002), "light")
+            for k, o in enumerate((-0.012, 0.01)):
+                link(finish(box(f"sqpt{k}", (0.11 * w + o, 1.35, pz + 0.002), (0.016, 0.022, 0.004), rot=(-0.1, 0, 0.6 * (1 if o > 0 else -1))), subsurf=0, bevel=0.0015), "light")
+    if D["kind"] == "suit":
+        # the buttoned waistcoat (three-piece), seen in the jacket's V
+        waist = sub3(torso_shell("waistcoat", w, 0.015, 0.95, 1.46))
+        vest = fuse("vest", [waist], "vest", voxel=0.004, faces=5000)
+        cut(vest, wedge("vv", 1.27, 1.48, 0.052, 0.0, 0.3))
+        cut(vest, box("neckhole2", (0, 1.56, -0.01), (0.12, 0.22, 0.11)))
+        for k, y in enumerate((1.245, 1.19, 1.135, 1.08)):
+            link(finish(loft(f"vbutton{k}", [(0, y, front_z(y, 0.015)), (0, y, front_z(y, 0.015) + 0.004)], [0.0062, 0.0062], seg=12), subsurf=0), "dark")
 
     name = f"vale-{desk}" if desk != "md" else f"vale-md-{pose}"
-    export(os.path.join(OUT, name + ".glb"))
+    # web budget per material (faces), the silhouette kept: chrome holds two articulated hands, so it gets most
+    export(os.path.join(OUT, name + ".glb"), budget={"chrome": 11000, "jacket": 8000, "shirt": 5000, "vest": 3500, "trousers": 4500})
 
 
 # ---------------------------------------------------------------- tower exoskeleton + crown blades
@@ -615,9 +877,10 @@ def build_cabin():
     export(os.path.join(OUT, "elevator-cabin.glb"))
 
 
-for desk in ("analyst", "associate", "vp"):
-    build_vale(desk, "stand")
-build_vale("md", "rooftop")
-build_vale("md", "penthouse")
-build_tower()
-build_cabin()
+ONLY = os.environ.get("VALE_ONLY")  # iterate on one figure: VALE_ONLY=vp (or md-rooftop, md-penthouse)
+for desk, pose in (("analyst", "stand"), ("associate", "stand"), ("vp", "stand"), ("md", "rooftop"), ("md", "penthouse")):
+    if not ONLY or ONLY in (desk, f"{desk}-{pose}"):
+        build_vale(desk, pose)
+if not ONLY:
+    build_tower()
+    build_cabin()

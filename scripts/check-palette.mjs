@@ -21,7 +21,8 @@ const ALLOWED = [
   '000000',
 ];
 // Vantaris Tower (landing): sky, windows, cloth and ticket paper, declared in tokens.css only.
-const TOWER = ['0B1220', '0E1A2E', '233A5C', '1A2740', 'C9B8C4', 'E89A6B', 'E6EDF5', 'C9D6E3', '2A2E35', 'DCE3EA', '1B2433', '22262D', 'EDEBE6'];
+// Golden hour (sky gradient, sun key, hemisphere ground): F2B07E, E89A6B, FFD6B0, 132238, 2A3B55.
+const TOWER = ['0B1220', '0E1A2E', '233A5C', '1A2740', 'C9B8C4', 'E89A6B', 'E6EDF5', 'C9D6E3', '2A2E35', 'DCE3EA', '1B2433', '22262D', 'EDEBE6', 'F2B07E', 'FFD6B0', '132238', '2A3B55'];
 // Prism: edges and reflections only, and only declared in tokens.css.
 const PRISM = ['A8E6F0', 'C7BEFF', 'FFD8C7', 'D9F7E0'];
 const TOKENS = 'styles/tokens.css';
@@ -86,13 +87,24 @@ for (const file of walk(join(ROOT, 'landing'))) {
   });
 }
 
-// The copper of the act 1 sunset stays in the sky: tokens.css and the city's materials only.
-const SUNSET_OK = new Set([TOKENS, 'landing/cityMaterials.ts']);
+// The golden-hour light stays light: its tokens may be read by the landing's 3D scene (sky, lights, shaders,
+// the Vales' materials) and declared in tokens.css, nowhere else. No warm/gold interface on the landing: its
+// CSS and its DOM components never use them (gold UI is reserved for the /app promotions, src/vale/midas.ts).
+const SUNSET_TOKENS = ['--sunset-warm', '--sunset-gold', '--sun-key', '--prism-peach'];
+const SUNSET_OK = new Set([
+  TOKENS,
+  'landing/cityMaterials.ts', 'landing/TowerScene.tsx', 'landing/TowerModel.tsx', 'landing/TowerVales.tsx', 'landing/ValeFigure.tsx',
+]);
+const PEACH_OK = /^(?!landing\/)|^landing\/(cityMaterials|TowerScene|TowerModel|TowerVales|ValeFigure)\.tsx?$/; // the prism peach keeps its edge uses outside the landing
 for (const file of walk(ROOT)) {
   const rel = relative(ROOT, file).split('\\').join('/');
   if (SUNSET_OK.has(rel)) continue;
   readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
-    if (line.includes('--sunset-warm')) problems.push(`${relative(process.cwd(), file)}:${i + 1}  --sunset-warm outside tokens.css and landing/cityMaterials.ts`);
+    for (const tok of SUNSET_TOKENS) {
+      if (!line.includes(tok)) continue;
+      if (tok === '--prism-peach' && PEACH_OK.test(rel)) continue;
+      problems.push(`${relative(process.cwd(), file)}:${i + 1}  ${tok}: golden-hour light, allowed in tokens.css and the landing's 3D files only`);
+    }
   });
 }
 

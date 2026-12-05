@@ -12,7 +12,7 @@
 /* the vignette, in CSS rather than a post-processing pass */
 .tw-canvas::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(ellipse at 50% 45%, transparent 55%, color-mix(in oklab, var(--void) 45%, transparent) 100%);
+  background: radial-gradient(ellipse at 50% 45%, transparent 60%, color-mix(in oklab, var(--void) 30%, transparent) 100%);
 }
 .tw-canvas canvas { display: block; }
 
@@ -30,7 +30,7 @@
 }
 
 /* Mono data: labels in Plex Medium, figures in Plex SemiBold. */
-.tw-caption, .tw-prompt, .tw-sound, .tw-nav-links button, .tw-nav-floor, .tw-kicker, .tw-floor-sub, .tw-tag,
+.tw-caption, .tw-prompt, .tw-floors button, .tw-sound, .tw-nav-links button, .tw-nav-floor, .tw-kicker, .tw-floor-sub, .tw-tag,
 .tw-module-name, .tw-bubble, .tw-board, .tw-plan-badge, .tw-plan-annual, .tw-closed, .tw-vault figcaption {
   font-family: var(--font-data);
   font-weight: 500;
@@ -39,15 +39,12 @@
   text-transform: uppercase;
 }
 
-/* ---------- Preloader, cut ---------- */
+/* ---------- Preloader ---------- */
 .tw-preloader {
   position: fixed; inset: 0; z-index: 70; display: grid; place-items: center;
   background: var(--void); transition: opacity 600ms ease, visibility 0s linear 600ms;
 }
 .tw-preloader.is-gone { opacity: 0; visibility: hidden; }
-.tw-cut { position: fixed; inset: 0; z-index: 45; background: var(--void); opacity: 0; pointer-events: none; }
-.tw-cut.is-on { opacity: 1; transition: none; }
-.tw-cut.is-fading { opacity: 0; transition: opacity 150ms linear; }
 
 .tw-skip {
   position: fixed; left: 16px; top: 12px; z-index: 80; padding: 10px 14px; border-radius: 10px;
@@ -74,14 +71,29 @@
 /* ---------- HUD ---------- */
 .tw-caption {
   position: fixed; z-index: 30; left: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
-  max-width: min(58vw, 780px); margin: 0; color: var(--window-2); font-size: 11px;
+  max-width: min(58vw, 780px); margin: 0; color: var(--window-1); font-size: 11px;
+  display: grid; gap: 4px; text-shadow: 0 1px 12px color-mix(in oklab, var(--void) 70%, transparent);
 }
+/* the over-title: lighter, tracked wider; the line under it carries the information */
+.tw-caption-k { color: var(--window-2); font-size: 10px; letter-spacing: 0.16em; }
 .tw-inline-icon { vertical-align: -1px; }
 .tw-prompt {
-  position: fixed; z-index: 30; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
-  margin: 0; color: color-mix(in oklab, var(--window-1) 40%, transparent); font-size: 11px; text-align: right;
+  position: fixed; z-index: 30; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  display: grid; justify-items: end; gap: 6px; margin: 0; color: var(--window-1); font-size: 11px;
+  text-shadow: 0 1px 12px color-mix(in oklab, var(--void) 70%, transparent);
 }
-.tw-prompt .is-here, .tw-prompt > span:first-child { color: var(--window-1); }
+.tw-prompt-label { letter-spacing: 0.16em; font-size: 10px; color: var(--window-2); }
+/* the elevator's floor buttons: a clean grid, no separators; the current floor is lit */
+.tw-floors { display: grid; grid-template-columns: repeat(4, 44px); gap: 4px; }
+.tw-floors button {
+  min-height: 36px; padding: 0; border-radius: 10px; cursor: pointer; font-size: 12px;
+  color: color-mix(in oklab, var(--window-1) 62%, transparent);
+  background: color-mix(in oklab, var(--void-2) 42%, transparent);
+  border: 1px solid color-mix(in oklab, var(--window-2) 16%, transparent);
+  transition: color 200ms ease, background-color 200ms ease, border-color 200ms ease;
+}
+.tw-floors button:hover { color: var(--window-1); border-color: color-mix(in oklab, var(--window-2) 40%, transparent); }
+.tw-floors button.is-here { color: var(--void); background: var(--window-1); border-color: var(--window-1); }
 .tw-sound {
   position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
   min-height: 44px; padding: 0 16px; border-radius: 999px; color: var(--window-1); cursor: pointer;
@@ -147,7 +159,8 @@
 }
 .tw-rank-title span { display: block; }
 .tw-card { position: absolute; left: 6vw; bottom: 14vh; margin: 0; padding: 16px 20px; border-radius: 16px; font-size: 18px; max-width: 360px; }
-.tw-bubble { position: absolute; right: 6vw; bottom: 26vh; margin: 0; padding: 10px 14px; border-radius: 10px; color: var(--window-1); }
+.tw-bubble { position: absolute; right: 6vw; bottom: 26vh; margin: 0; padding: 10px 14px; border-radius: 10px; color: var(--window-1); display: grid; gap: 3px; }
+.tw-bubble-k { color: var(--window-2); font-size: 10px; letter-spacing: 0.16em; }
 
 /* Floors: a glass card on the right, clear of the desk's Vale (left) — a bottom sheet on phones. */
 .tw-floor {
@@ -198,7 +211,8 @@
   position: absolute; left: 47vw; right: 3vw; top: calc(env(safe-area-inset-top, 0px) + 80px); bottom: 64px;
   overflow-y: auto; overscroll-behavior: auto; padding: 4px 4px 24px;
 }
-.tw-kicker { margin: 0 0 10px; color: var(--window-2); }
+.tw-kicker { margin: 0 0 8px; color: var(--window-2); letter-spacing: 0.16em; font-size: 11px; }
+.tw-kicker--line { margin-top: -4px; color: var(--window-1); letter-spacing: 0.08em; font-size: 12px; }
 .tw-ph-title { margin: 0 0 20px; font-size: clamp(40px, 3.6vw, 64px); line-height: 0.95; text-transform: uppercase; }
 .tw-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .tw-plans--loading { min-height: 280px; }
@@ -218,6 +232,11 @@
 .tw-plan-perks svg { flex: none; margin-top: 3px; color: var(--window-1); }
 .tw-plan .tw-btn { margin-top: auto; }
 .tw-ph-free { margin: 14px 0; font-size: 14px; color: var(--window-2); }
+/* the offer sits on the brightest sky of the climb (the sun is behind it): a soft dusk scrim, and a shadow under
+   the chrome title (drop-shadow, not text-shadow, which would bleed through gradient-clipped letters) */
+.tw-ph { background: radial-gradient(120% 90% at 55% 35%, color-mix(in oklab, var(--void-2) 52%, transparent) 0%, color-mix(in oklab, var(--void-2) 30%, transparent) 55%, transparent 100%); border-radius: 24px; }
+.tw-ph-title { filter: drop-shadow(0 2px 16px color-mix(in oklab, var(--void) 70%, transparent)); }
+.tw-ph-free, .tw-ph .tw-kicker { text-shadow: 0 1px 10px color-mix(in oklab, var(--void) 80%, transparent); }
 
 /* the ticket printer: a brushed-metal body with a dark feed slot the paper comes out of */
 .tw-printer { margin-top: 12px; }
@@ -232,10 +251,13 @@
 }
 .tw-ticket {
   margin: -9px 18px 8px; padding: 14px 14px 20px; background: var(--ticket-paper); color: var(--void);
-  font: 600 13px/1.5 var(--font-data); letter-spacing: 0.04em;
+  font: 600 13px/1.5 var(--font-data); letter-spacing: 0.04em; display: grid; gap: 2px;
   -webkit-mask: conic-gradient(from -45deg at bottom, transparent, black 1deg 89deg, transparent 90deg) 50% / 12px 100%;
   mask: conic-gradient(from -45deg at bottom, transparent, black 1deg 89deg, transparent 90deg) 50% / 12px 100%;
 }
+.tw-ticket div { display: flex; justify-content: space-between; gap: 16px; }
+.tw-ticket dt, .tw-ticket dd { margin: 0; }
+.tw-ticket dt { font-weight: 500; }
 .tw-foot { margin-top: 18px; font-size: 12px; color: var(--steel-300); }
 .tw-foot p { margin: 0 0 8px; }
 .tw-foot .legal-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
@@ -266,7 +288,6 @@
   .tw-floor, .tw-ph, .tw-modules { bottom: 76px; }
   .tw-card { bottom: 84px; }
   .tw-bubble { top: 62svh; }
-  .tw-roof .tw-rank-title { top: calc(env(safe-area-inset-top, 0px) + 104px); }
   .tw-dive-copy { top: calc(env(safe-area-inset-top, 0px) + 128px); }
   .tw-nav-links button { padding: 0 8px; font-size: 11px; }
   .tw-nav-floor { display: none; }
@@ -276,7 +297,10 @@
   .tw-caption { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 68px); max-width: calc(100vw - 32px); font-size: 10px; }
   .tw-sound { left: auto; right: 16px; transform: none; }
   .tw-flap { display: none; }
-  .tw-roof .tw-rank-title { top: calc(env(safe-area-inset-top, 0px) + 84px); }
+  /* under the two-line caption (68 → ~100 px), never over it */
+  .tw-roof .tw-rank-title { top: calc(env(safe-area-inset-top, 0px) + 112px); }
+  /* the offer sheet starts below the MD's shoulders: his head and chest stay in the shot */
+  .tw-ph { top: 54svh; }
 }
 
 /* ---------- Poster mode ---------- */

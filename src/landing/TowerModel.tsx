@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { useGLTF, useTexture } from '@react-three/drei'
 import * as THREE from 'three'
 import { readTokenColor } from './cityMaterials'
-import { FLOOR_Y, PENTHOUSE, ROOF_CUT_AT } from './towerCamera'
+import { CABIN_AT, FLOOR_Y, PENTHOUSE, RAIL_FROM } from './towerCamera'
 import { towerState } from './towerTimeline'
 import { towerLive } from './towerLive'
 
@@ -22,8 +22,8 @@ const LOBBY = 12
 const CROWN = { y0: 570, y1: 600, size: 46, portal: 8, portalTop: 592 }
 const ROOM = { halfWidth: 15, height: 4, depth: 10 }
 // the rail stands clear of the exoskeleton's south members (face + 0.2 → face + 0.9)
-export const RAIL = { x: 12, z: 26.6 }
-const CABIN = { x: 12, z: 28.1, w: 3, h: 3.2, d: 3 }
+export const RAIL = { x: CABIN_AT.x, z: CABIN_AT.z - 1.5 }
+const CABIN = { x: CABIN_AT.x, z: CABIN_AT.z, w: 3, h: CABIN_AT.h, d: 3 }
 export const TOWER_MODELS = ['/models/vantaris-tower.glb', '/models/elevator-cabin.glb']
 export const preloadTower = () => TOWER_MODELS.forEach((u) => useGLTF.preload(u, false, false))
 
@@ -37,7 +37,7 @@ function tiles(repeat: number) {
   // a luminance multiplier, not a colour: 0.78 inside the tile, 1 on the seams
   const img = g.createImageData(128, 128)
   for (let i = 0; i < 128 * 128; i++) {
-    const v = i % 128 < 3 || i < 128 * 3 ? 255 : 200
+    const v = i % 128 < 2 || i < 128 * 2 ? 255 : 236
     img.data.set([v, v, v, 255], i * 4)
   }
   g.putImageData(img, 0, 0)
@@ -85,6 +85,36 @@ function chartTexture(line: THREE.Color) {
   return t
 }
 
+/**
+ * The low sun through a curtain wall: bright bands 3 m apart (one per bay) cut by the mullions' shadows, soft at
+ * the edges, fading out at the top (the spandrel's shadow) and toward one end. A luminance mask, tinted by the
+ * material (--sun-key) and added over the surface it lies on.
+ */
+function sunRakeTexture() {
+  const W = 512
+  const H = 128
+  const cv = document.createElement('canvas')
+  cv.width = W
+  cv.height = H
+  const g = cv.getContext('2d')!
+  g.fillStyle = 'black'
+  g.fillRect(0, 0, W, H)
+  const bay = W / 10 // 10 bays across the 30 m room
+  for (let k = 0; k < 10; k++) {
+    const grad = g.createLinearGradient(0, 0, 0, H)
+    grad.addColorStop(0, 'rgba(255,255,255,0)')
+    grad.addColorStop(0.35, 'rgba(255,255,255,0.9)')
+    grad.addColorStop(1, 'rgba(255,255,255,0.55)')
+    g.fillStyle = grad
+    g.fillRect(k * bay + bay * 0.06, 0, bay * 0.88, H)
+  }
+  g.filter = 'blur(3px)'
+  g.drawImage(cv, 0, 0)
+  const t = new THREE.CanvasTexture(cv)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+}
+
 function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
   // brushed steel: Poly Haven's scratched plate (roughness + normal), stretched along each member's length
   const [rough, normal] = useTexture(['/textures/steel-rough.jpg', '/textures/steel-normal.jpg'])
@@ -96,26 +126,32 @@ function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
     }
     const steelMaps = { roughnessMap: rough, normalMap: normal, normalScale: new THREE.Vector2(0.35, 0.35) }
     return {
-      exo: new THREE.MeshStandardMaterial({ color: c('--steel-700'), metalness: 0.85, roughness: 0.34, envMapIntensity: 1.1 }),
-      glass: new THREE.MeshPhysicalMaterial({ color: c('--glass-tower'), metalness: 0.2, roughness: 0.05, envMapIntensity: 1.3 }),
+      exo: new THREE.MeshStandardMaterial({ color: c('--steel-500'), metalness: 0.85, roughness: 0.4, envMapIntensity: 1.1 }),
+      // smoked glass that mirrors the golden sky (a cube of the sky dome) and catches the low sun
+      glass: new THREE.MeshPhysicalMaterial({ color: c('--steel-500'), metalness: 0.75, roughness: 0.13, envMapIntensity: 1.5, clearcoat: 0.6, clearcoatRoughness: 0.05 }),
       // extra-clear: the floors are seen through it
       roomPanel: new THREE.MeshPhysicalMaterial({ color: c('--window-2'), metalness: 0.1, roughness: 0.03, transparent: true, opacity: 0.08, depthWrite: false, envMapIntensity: 0.6 }),
       hidden: new THREE.MeshBasicMaterial({ visible: false }),
       steel: new THREE.MeshStandardMaterial({ color: c('--chrome-600'), metalness: 0.9, roughness: 0.6, ...steelMaps }),
-      platinum: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.18 }),
+      platinum: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.34 }),
       chrome: new THREE.MeshStandardMaterial({ color: c('--chrome-100'), metalness: 1, roughness: 0.06 }),
       lobby: new THREE.MeshStandardMaterial({ color: c('--graphite'), emissive: c('--window-1'), emissiveIntensity: 1.25 }),
-      deck: new THREE.MeshStandardMaterial({ color: c('--steel-800'), roughness: 0.22, metalness: 0.35, envMapIntensity: 0.5, map: tiles(23) }),
+      // honed (not polished) stone: a glossy deck mirrored the whole city into a shimmering noise at grazing angles
+      deck: new THREE.MeshStandardMaterial({ color: c('--steel-500'), roughness: 0.5, metalness: 0.1, envMapIntensity: 0.6, map: tiles(23) }),
       stone: new THREE.MeshStandardMaterial({ color: c('--void-2'), roughness: 0.1, metalness: 0.3, envMapIntensity: 0.9 }),
       // the penthouse's polished black stone: a little see-through, over the MD's mirror image (Penthouse)
-      polished: new THREE.MeshPhysicalMaterial({ color: c('--void'), roughness: 0.06, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.04, transparent: true, opacity: 0.8, envMapIntensity: 1 }),
+      // the low sun lies along it as a long warm sheen, not a blown-out disc: low specular, a soft coat
+      polished: new THREE.MeshPhysicalMaterial({ color: c('--void'), roughness: 0.62, metalness: 0, specularIntensity: 0.3, specularColor: c('--sun-key'), transparent: true, opacity: 0.8, envMapIntensity: 0.35 }),
       darkGlass: new THREE.MeshPhysicalMaterial({ color: c('--void-2'), roughness: 0.12, metalness: 0.3, clearcoat: 1, envMapIntensity: 0.8 }),
       cove: new THREE.MeshBasicMaterial({ color: c('--window-1').multiplyScalar(1.05), toneMapped: false }),
       chartScreen: new THREE.MeshBasicMaterial({ map: chartTexture(c('--window-2')), toneMapped: false, color: new THREE.Color(1.5, 1.5, 1.5) }),
       sofa: new THREE.MeshStandardMaterial({ color: c('--steel-700'), roughness: 0.9 }),
       railGlass: new THREE.MeshStandardMaterial({ color: c('--window-2'), transparent: true, opacity: 0.25, depthWrite: false, roughness: 0.05, envMapIntensity: 0.2 }),
       // the interiors' indirect light: walls and ceiling glow faintly, as if washed by hidden coves
-      room: new THREE.MeshStandardMaterial({ color: c('--steel-700'), roughness: 0.7, envMapIntensity: 0.3, emissive: c('--window-2'), emissiveIntensity: 0.025 }),
+      // warm plaster: the golden hour bounces off the floor onto every wall
+      room: new THREE.MeshStandardMaterial({ color: c('--steel-500'), roughness: 0.75, envMapIntensity: 0.25, emissive: c('--sun-key'), emissiveIntensity: 0.07 }),
+      // the low sun raking in through the south glass: warm light added over the floor and the back wall
+      sunRake: new THREE.MeshBasicMaterial({ map: sunRakeTexture(), color: c('--sun-key').multiplyScalar(1.5), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
       ceilingWash: new THREE.MeshStandardMaterial({ color: c('--steel-700'), roughness: 0.8, emissive: c('--window-1'), emissiveIntensity: 0.06 }),
       softPanel: new THREE.MeshBasicMaterial({ color: c('--window-1').multiplyScalar(0.75), toneMapped: false }),
       desk: new THREE.MeshPhysicalMaterial({ color: c('--void-2'), roughness: 0.15, metalness: 0.25, clearcoat: 1, envMapIntensity: 0.8 }),
@@ -202,6 +238,9 @@ function Room({ y, face, m }: { y: number; face: number; m: Mats }) {
         <mesh position={[0, y + h - 0.12, face - d + 0.4]} material={m.cove}><boxGeometry args={[hw * 2 - 1, 0.05, 0.05]} /></mesh>
         <mesh position={[0, y + 0.06, face - d + 0.25]} material={m.cove}><boxGeometry args={[hw * 2 - 1, 0.03, 0.03]} /></mesh>
         <mesh position={[0, y + 2.1, face - d + 0.12]} material={m.chartScreen}><planeGeometry args={[9, 1.8]} /></mesh>
+        {/* golden light: skewed bands on the back wall (low on it: the sun is 7° up) and a strip on the floor */}
+        <mesh position={[4, y + 1.25, face - d + 0.115]} material={m.sunRake}><planeGeometry args={[hw * 2 - 0.6, 2.5]} /></mesh>
+        <mesh position={[3, y + 0.012, face - d + 2.2]} rotation={[-Math.PI / 2, 0, 0.35]} material={m.sunRake}><planeGeometry args={[hw * 2 - 4, 4]} /></mesh>
         {desks.map((x) => (
           <group key={x} position={[x, y, face - 6]}>
             <mesh position={[0, 0.74, 0]} material={m.desk}><boxGeometry args={[3.2, 0.04, 1]} /></mesh>
@@ -303,7 +342,8 @@ function Crown({ m }: { m: Mats }) {
       {/* the platinum blades and the top ring are in the tower model (Shell) */}
       <mesh position={[0, 595, half]} material={bandMats}><boxGeometry args={[40, 6, 0.3]} /></mesh>
       {/* terrace: graphite deck, glass railing (no transmission) with a chrome handrail */}
-      <mesh position={[0, CROWN.y0 - 0.15, 0]} material={m.deck}><boxGeometry args={[CROWN.size, 0.3, CROWN.size]} /></mesh>
+      {/* 2 cm proud of the volume below, whose roof is also at y0: coplanar faces z-fought into a speckle */}
+      <mesh position={[0, CROWN.y0 - 0.13, 0]} material={m.deck}><boxGeometry args={[CROWN.size, 0.3, CROWN.size]} /></mesh>
       <mesh position={[0, CROWN.y0 + 0.55, 22]} material={m.railGlass}><planeGeometry args={[CROWN.size - 2, 1.1]} /></mesh>
       <mesh position={[0, CROWN.y0 + 1.1, 22]} rotation={[0, 0, Math.PI / 2]} material={m.chrome}><cylinderGeometry args={[0.03, 0.03, CROWN.size - 2, 12]} /></mesh>
     </group>
@@ -343,6 +383,7 @@ function Elevator({ m }: { m: Mats }) {
   const weight = useRef<THREE.Mesh>(null)
   const cables = useRef<THREE.Group>(null)
   const weightCable = useRef<THREE.Mesh>(null)
+  const warm = useMemo(() => readTokenColor('--sun-key'), [])
   const ties = useMemo(() => {
     const out: THREE.Matrix4[] = []
     const q = new THREE.Quaternion()
@@ -386,6 +427,8 @@ function Elevator({ m }: { m: Mats }) {
       <group ref={cabin} position={[CABIN.x, FLOOR_Y['01'], CABIN.z]}>
         <ModelParts url="/models/elevator-cabin.glb" materials={{ glass: m.cabin, chrome: m.brushed, ceiling: m.softPanel, panel: m.darkGlass, floor: m.stone, led: m.cove }} />
         <mesh position={[w / 2 - 0.45, 1.25, -d / 2 + 0.1]} material={m.chartScreen}><planeGeometry args={[0.26, 0.4]} /></mesh>
+        {/* the cabin's own soft light: its interior reads as lit against the facade (always on: a constant light count) */}
+        <pointLight position={[0, CABIN.h - 0.5, 0.2]} color={warm} intensity={9} distance={6} decay={2} />
       </group>
     </group>
   )
@@ -395,11 +438,11 @@ function Elevator({ m }: { m: Mats }) {
  * One light rides with the cabin and models the Vale of the floor in view. A single light that moves, never one
  * that hides: the light count stays constant, so no shader ever recompiles mid-scroll.
  */
-const ROOF_LIGHT = [0.2, ROOF_CUT_AT] as const
+const ROOF_LIGHT = [0.2, RAIL_FROM] as const
 
 function FloorKey() {
   const key = useRef<THREE.PointLight>(null)
-  const color = useMemo(() => readTokenColor('--window-1'), [])
+  const color = useMemo(() => readTokenColor('--sun-key'), [])
   useFrame(() => {
     const y = towerLive.cabinY
     const v = VOLUMES.find((x) => y >= x.y0 - 1 && y < x.y1) ?? VOLUMES[2]!
@@ -408,7 +451,7 @@ function FloorKey() {
     if (towerState.t > ROOF_LIGHT[0] && towerState.t < ROOF_LIGHT[1]) key.current?.position.set(-9.5, 576, 13)
     else key.current?.position.set(3.5, y > 470 ? -100 : y + 2.5, v.size / 2 - 0.8)
   })
-  return <pointLight ref={key} color={color} intensity={70} distance={12} decay={2} position={[3.5, FLOOR_Y['01'] + 3.2, 24]} />
+  return <pointLight ref={key} color={color} intensity={24} distance={12} decay={2} position={[3.5, FLOOR_Y['01'] + 3.2, 24]} />
 }
 
 /**
@@ -421,11 +464,12 @@ export const SLAB_TOP = PENTHOUSE.y
 export const SLAB_BOTTOM = PENTHOUSE.y - 2.2
 
 function Penthouse({ m }: { m: Mats }) {
-  const { y, height: h, glassZ: gz } = PENTHOUSE
+  const { y, height: h, glassZ: gz, door } = PENTHOUSE
   const half = CROWN.size / 2 - 0.5
   const posts = useMemo(() => {
     const out: THREE.Matrix4[] = []
     for (let x = -half + 3; x < half; x += 3) {
+      if (x > PENTHOUSE.door.x0 - 0.1 && x < PENTHOUSE.door.x1 + 0.1) continue
       out.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y + h / 2, gz + 0.04), new THREE.Quaternion(), new THREE.Vector3(0.04, h, 0.08)))
     }
     return out
@@ -454,6 +498,7 @@ function Penthouse({ m }: { m: Mats }) {
     return { beams, lines }
   }, [half, y, h, gz])
   const light = useMemo(() => readTokenColor('--window-1'), [])
+  const fill = useMemo(() => readTokenColor('--sun-key'), [])
   const zc = (gz - half) / 2
   const fascia = SLAB_TOP - SLAB_BOTTOM
   return (
@@ -468,8 +513,15 @@ function Penthouse({ m }: { m: Mats }) {
       <Instanced matrices={soffit} material={m.softPanel} />
       <mesh position={[0, y + h + 0.15, zc]} material={m.ceilingWash}><boxGeometry args={[half * 2, 0.3, gz + half]} /></mesh>
       <Instanced matrices={coffers.beams} material={m.platinum} />
-      <mesh position={[0, y + h / 2, gz]} material={m.roomPanel}><planeGeometry args={[half * 2, h]} /></mesh>
+      {/* the south glass, floor to ceiling, with its sliding door open (the camera comes in through it) */}
+      <Pane x0={-half} x1={door.x0} y0={y} y1={y + h} z={gz} material={m.roomPanel} />
+      <Pane x0={door.x1} x1={half} y0={y} y1={y + h} z={gz} material={m.roomPanel} />
+      <Pane x0={door.x0 - (door.x1 - door.x0)} x1={door.x0} y0={y} y1={y + h - 0.05} z={gz - 0.07} material={m.roomPanel} />
       <Instanced matrices={posts} material={m.brushed} />
+      {[door.x0, door.x1].map((x) => (
+        <mesh key={x} position={[x, y + h / 2, gz]} material={m.brushed}><boxGeometry args={[0.05, h, 0.1]} /></mesh>
+      ))}
+      <mesh position={[(door.x0 + door.x1) / 2, y + h - 0.03, gz]} material={m.brushed}><boxGeometry args={[door.x1 - door.x0, 0.06, 0.12]} /></mesh>
       <mesh position={[-half, y + h / 2, zc]} material={m.room}><boxGeometry args={[0.2, h, gz + half]} /></mesh>
       <mesh position={[half, y + h / 2, zc]} material={m.room}><boxGeometry args={[0.2, h, gz + half]} /></mesh>
       <Near>
@@ -480,7 +532,9 @@ function Penthouse({ m }: { m: Mats }) {
         <mesh position={[0.6, y + 0.01, gz - 0.9]} material={m.brushed}><cylinderGeometry args={[0.16, 0.16, 0.02, 20]} /></mesh>
       </Near>
       {/* outside <Near>: hiding a light changes the light count, and every shader would recompile mid-scroll */}
-      <pointLight position={[6.5, y + 1.9, 18]} color={light} intensity={28} distance={12} decay={2} />
+      <pointLight position={[6.5, y + 3.9, 18]} color={light} intensity={14} distance={12} decay={2} />
+      {/* a soft frontal fill from the camera's side: the sun rims him from behind, this shows his suit */}
+      <pointLight position={[1.2, y + 2.3, 15.5]} color={fill} intensity={10} distance={9} decay={2} />
 
     </group>
   )

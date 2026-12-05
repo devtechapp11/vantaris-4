@@ -5,10 +5,10 @@ import type { Floor } from './SplitFlap'
 gsap.registerPlugin(ScrollTrigger)
 
 /**
- * Timeline maîtresse de la landing « Vantaris Tower ». Une seule source de vérité pour :
- * la caméra (towerCamera.ts lit `towerState` dans useFrame), le ciel, les fenêtres,
- * le crash zoom, l'ascenseur, le split-flap et le DOM. Positions 0–1 = % de scroll.
- * Acte 1 en deux temps : `skyline` (le hook, aucun titre) puis `reveal` (le manifeste).
+ * The landing's master timeline: one source of truth for the camera (towerCamera.ts reads `towerState` in
+ * useFrame), the crash zoom, the elevator, the split-flap and the DOM. Positions 0–1 are scroll fractions.
+ * Act 1 in two beats: `skyline` (the hook, no title), then `reveal` (the manifesto).
+ * The light does not follow the scroll: golden hour holds from the first frame to the penthouse.
  */
 export const ACTS = [
   { id: 'skyline', at: 0.0, act: 1, floor: null },
@@ -18,20 +18,18 @@ export const ACTS = [
   { id: 'analyst', at: 0.36, act: 4, floor: '01' },
   { id: 'associate', at: 0.52, act: 5, floor: '02' },
   { id: 'vp', at: 0.68, act: 6, floor: '03' },
-  { id: 'penthouse', at: 0.815, act: 7, floor: 'MD' }, // just after the cut into the penthouse (PENT_CUT_AT)
+  { id: 'penthouse', at: 0.826, act: 7, floor: 'MD' }, // the camera is through the penthouse door
 ] as const satisfies readonly { id: string; at: number; act: number; floor: Floor | null }[]
 
 export type ActId = (typeof ACTS)[number]['id']
 
-/** Le crash zoom se déclenche quand le scroll franchit ce point (pendant la plongée). */
+/** The crash zoom fires when the scroll crosses this point (during the dive). */
 export const CRASH_AT = 0.1
 
 export const towerState = {
-  t: 0,               // progression globale 0–1 (lue chaque frame, jamais en state React)
+  t: 0,               // overall progress 0–1 (read every frame, never React state)
   act: 'skyline' as ActId,
-  sky: 0,             // 0 = sunset new-yorkais, 1 = heure bleue, 2 = nuit bleue
-  litWindows: 0.2,    // part de fenêtres allumées : 0.2 → 0.42 → 0.5 (une tour de bureaux la nuit, pas un damier)
-  crash: 0,           // 0 → 1 : crash zoom 50 → 85 mm, piloté au TEMPS (0,35 s), pas au scroll
+  crash: 0,           // 0 → 1: crash zoom 50 → 85 mm, driven in TIME (0.35 s), not by the scroll
 }
 
 // QA builds only (folded away in production): lets the scroll tests read the timeline.
@@ -42,11 +40,6 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
   const tl = gsap.timeline({ defaults: { ease: 'none' } })
   ACTS.forEach((a) => tl.addLabel(a.id, a.at))
   tl.to(towerState, { t: 1, duration: 1 }, 0)
-  // Ciel : sunset tenu pendant le hook et la révélation, bascule pendant la plongée, nuit en descendant à l'étage 01
-  tl.fromTo(towerState, { sky: 0 }, { sky: 1, duration: 0.1 }, CRASH_AT)
-  tl.to(towerState, { sky: 2, duration: 0.06 }, 0.3)
-  tl.fromTo(towerState, { litWindows: 0.2 }, { litWindows: 0.42, duration: 0.1 }, CRASH_AT)
-  tl.to(towerState, { litWindows: 0.5, duration: 0.06 }, 0.3)
 
   let crashed = false
   const st = ScrollTrigger.create({
@@ -54,8 +47,9 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
     start: 'top top',
     end: 'bottom bottom',
     animation: tl,
-    // No snap: the scroll stays continuous (the acts already hold on plateaus of the camera curve).
-    scrub: reduced ? true : 0.8,
+    // No snap, ever: the scroll is continuous and every step moves the camera (no plateau holds it still).
+    // 0.35 s of scrub: the image answers the first millimetre of a trackpad and still lands softly.
+    scrub: reduced ? true : 0.35,
     onUpdate: () => {
       const past = towerState.t >= CRASH_AT
       if (past !== crashed) {
@@ -64,8 +58,8 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
           crash: past ? 1 : 0,
           duration: reduced ? 0 : 0.35,
           ease: past ? 'expo.in' : 'expo.out',
-          // 'auto', not true: true kills every tween of towerState, the scroll timeline's t/sky/windows
-          // included, and the tower froze at t ≈ 0.12 while the page kept scrolling.
+          // 'auto', not true: true kills every tween of towerState, the scroll timeline's t included, and the
+          // tower froze while the page kept scrolling.
           overwrite: 'auto',
         })
       }
@@ -78,7 +72,7 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
     },
   })
   return {
-    /** Position de scroll d'un label, pour la navigation : lenis.scrollTo(scrollToAct('analyst')). */
+    /** Scroll position of a label, for navigation: lenis.scrollTo(scrollToAct('analyst')). */
     scrollToAct: (id: ActId) => st.labelToScroll(id),
     destroy() {
       st.kill()
@@ -89,10 +83,7 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
 
 /** The same state the scroll timeline would give at `t`, without a scroll (/dev/tower, captures). */
 export function setTowerStateAt(t: number) {
-  const ramp = (x: number, a: number, d: number) => Math.min(1, Math.max(0, (x - a) / d))
   towerState.t = t
-  towerState.sky = ramp(t, CRASH_AT, 0.1) + ramp(t, 0.3, 0.06)
-  towerState.litWindows = 0.2 + 0.22 * ramp(t, CRASH_AT, 0.1) + 0.08 * ramp(t, 0.3, 0.06)
   towerState.crash = t >= CRASH_AT ? 1 : 0
   let current: (typeof ACTS)[number] = ACTS[0]
   for (const a of ACTS) if (t >= a.at - 0.001) current = a

@@ -6,71 +6,78 @@ import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
 import {
   createBuildingGeometry, createBuildingMaterial, createSkyGeometry, createSkyMaterial, createWaterMaterial,
-  readCityPalette, readSkyPalette, readSunColor, readTokenColor, skyAt, type SkyNow,
+  hazeColor, LIGHT, readCityPalette, readGoldenPalette, readTokenColor, SUN_DIR,
 } from './cityMaterials'
 import { BANK, buildCity, buildFarBank, FAMILIES } from './cityLayout'
-import { cabinY, PENT_CUT_AT, rooftopShake, ROOF_CUT_AT, sampleCamera, type CameraSample } from './towerCamera'
-import { CRASH_AT, towerState } from './towerTimeline'
+import { parallaxReach, rooftopShake, sampleCamera, type CameraSample } from './towerCamera'
+import { towerState } from './towerTimeline'
 import { preloadVales } from './ValeFigure'
 import { preloadTower } from './TowerModel'
-import { cutBus, towerLive } from './towerLive'
+import { towerLive, towerPointer, valeTargets } from './towerLive'
 import TowerModel, { Near } from './TowerModel'
-import TowerVales from './TowerVales'
+import TowerVales, { touchVale } from './TowerVales'
 
 export type SceneMode = 'live' | 'dev' | 'capture'
 
 const FOG_DENSITY = 0.00045
 
-/** Haze colour per sky state: sunset twilight → blue hour → the night's deep blue halo (FogExp2 and the city's
- *  shaders share it; at night it stays --sky-1, so far towers fade into blue, never into grey). */
-function useFogColors() {
-  return useMemo(() => [readTokenColor('--sky-sunset'), readTokenColor('--sky-1'), readTokenColor('--sky-1')], [])
-}
-function mix3(out: THREE.Color, c: THREE.Color[], s: number) {
-  return s < 1 ? out.copy(c[0]!).lerp(c[1]!, s) : out.copy(c[1]!).lerp(c[2]!, Math.min(1, s - 1))
-}
+/** Camera inertia (1/s): on top of the scroll scrub it rounds off a wheel's steps, without a visible lag. */
+const CAM_DAMP = 14
+/** Pointer smoothing (1/s): the parallax and the Vales' gaze settle in about a third of a second. */
+const POINTER_DAMP = 4.5
 
-/** Camera inertia (1/s): on top of the scroll scrub, it rounds off wheel steps without visible lag. */
-const CAM_DAMP = 9
+const _right = new THREE.Vector3()
+const _up = new THREE.Vector3()
+const _dir = new THREE.Vector3()
+const UP = new THREE.Vector3(0, 1, 0)
 
 function CameraDriver({ reduced }: { reduced: boolean }) {
   const { camera, size } = useThree()
-  const sample = useMemo<CameraSample>(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, onRail: false }), [])
-  const eased = useMemo(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50 }), [])
-  const last = useRef({ t: -1, crashed: false, cabin: 0 })
+  const sample = useMemo<CameraSample>(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, onRail: false, cabinY: 0 }), [])
+  const eased = useMemo(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, cabinY: 0 }), [])
+  const first = useRef(true)
   useFrame((state, dt) => {
     const cam = camera as THREE.PerspectiveCamera
     const t = towerState.t
     const aspect = size.width / Math.max(1, size.height)
     sampleCamera(t, towerState.crash, aspect, sample)
-    const l = last.current
-    const crossed = (at: number) => (l.t < at) !== (t < at)
-    const cut = l.t >= 0 && (crossed(ROOF_CUT_AT) || crossed(PENT_CUT_AT))
-    // snap on a hard cut (easing across it would fly through the tower), on the first frame and in captures
-    if (reduced || l.t < 0 || cut) {
+    const d = Math.min(dt, 0.1)
+    if (reduced || first.current) {
       eased.pos.copy(sample.pos)
       eased.target.copy(sample.target)
       eased.fov = sample.fov
+      eased.cabinY = sample.cabinY
+      first.current = false
     } else {
-      const d = Math.min(dt, 0.1)
       const e = (a: number, b: number) => THREE.MathUtils.damp(a, b, CAM_DAMP, d)
       eased.pos.set(e(eased.pos.x, sample.pos.x), e(eased.pos.y, sample.pos.y), e(eased.pos.z, sample.pos.z))
       eased.target.set(e(eased.target.x, sample.target.x), e(eased.target.y, sample.target.y), e(eased.target.z, sample.target.z))
       eased.fov = e(eased.fov, sample.fov)
+      eased.cabinY = e(eased.cabinY, sample.cabinY)
     }
-    sample.pos.copy(eased.pos)
-    sample.target.copy(eased.target)
-    sample.fov = eased.fov
-    cam.position.copy(sample.pos)
-    cam.lookAt(sample.target)
+    // the cursor: damped here, once per frame, for the parallax and the Vales' heads
+    const p = towerPointer
+    p.sx = reduced ? 0 : THREE.MathUtils.damp(p.sx, p.has ? p.x : 0, POINTER_DAMP, d)
+    p.sy = reduced ? 0 : THREE.MathUtils.damp(p.sy, p.has ? p.y : 0, POINTER_DAMP, d)
+    cam.position.copy(eased.pos)
+    // parallax: the camera orbits its target a little, toward the cursor (≤ 1.6 m, ≤ 3 % of the distance)
+    const dist = _dir.subVectors(eased.target, eased.pos).length()
+    if (dist > 1e-3 && (p.sx !== 0 || p.sy !== 0)) {
+      _dir.divideScalar(dist)
+      _right.crossVectors(_dir, UP).normalize()
+      _up.crossVectors(_right, _dir)
+      const reach = parallaxReach(dist)
+      cam.position.addScaledVector(_right, p.sx * reach).addScaledVector(_up, p.sy * reach * 0.45)
+    }
+    cam.lookAt(eased.target)
     const shake = rooftopShake(t, state.clock.elapsedTime, reduced)
     if (shake.pitch || shake.yaw) {
       cam.rotateX(shake.pitch)
       cam.rotateY(shake.yaw)
     }
-    // Lens shifts (positions unchanged): act 7 puts the MD on the left of a wide screen; on narrower screens
-    // the floors and the penthouse ride high in the frame, above the bottom sheet.
-    const k = THREE.MathUtils.smoothstep(t, 0.81, 0.84)
+    // Lens shifts (positions unchanged): the penthouse puts the MD on the left of a wide screen; on narrower
+    // screens the floors ride high in the frame, above the bottom sheet.
+    const k = THREE.MathUtils.smoothstep(t, 0.83, 0.86)
     const wide = aspect >= 1.5
     const offX = wide ? size.width * 0.27 * k : 0
     const offY = wide ? 0 : size.height * (sample.onRail ? 0.24 : 0)
@@ -80,44 +87,75 @@ function CameraDriver({ reduced }: { reduced: boolean }) {
     } else if (cam.view?.enabled) {
       cam.clearViewOffset()
     }
-    if (Math.abs(cam.fov - sample.fov) > 0.01 || shifted) {
-      cam.fov = sample.fov
+    if (Math.abs(cam.fov - eased.fov) > 0.01 || shifted) {
+      cam.fov = eased.fov
       cam.updateProjectionMatrix()
     }
-    const y = cabinY(sample)
-    towerLive.cabinSpeed = dt > 0 ? Math.abs(y - towerLive.cabinY) / dt : 0
-    towerLive.cabinY = y
+    towerLive.cabinSpeed = dt > 0 ? Math.abs(eased.cabinY - towerLive.cabinY) / dt : 0
+    towerLive.cabinY = eased.cabinY
     towerLive.camY = cam.position.y
-    if (cut) cutBus.emit()
-    l.t = t
   })
+  return null
+}
+
+/**
+ * The cursor (mouse only: on touch screens a drag is a scroll) and a click or tap on a Vale: a ray from the
+ * camera; on a hit, the Midas touch spreads from that point and a crystal note plays (when the sound is on).
+ * Never steals an event from the interface: clicks on buttons, links, fields and glass cards are left alone.
+ */
+function PointerInput() {
+  const { camera, gl } = useThree()
+  useEffect(() => {
+    const ray = new THREE.Raycaster()
+    const ndc = new THREE.Vector2()
+    const toNdc = (e: PointerEvent | MouseEvent) => {
+      const r = gl.domElement.getBoundingClientRect()
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+      return ndc
+    }
+    const move = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return
+      toNdc(e)
+      towerPointer.x = THREE.MathUtils.clamp(ndc.x, -1, 1)
+      towerPointer.y = THREE.MathUtils.clamp(ndc.y, -1, 1)
+      towerPointer.has = true
+    }
+    const leave = () => {
+      towerPointer.has = false
+    }
+    const click = (e: MouseEvent) => {
+      const el = e.target as Element | null
+      if (el?.closest('button, a, input, select, textarea, label, [role="button"], .glass, .tw-floor, .tw-ph, .tw-nav')) return
+      ray.setFromCamera(toNdc(e), camera)
+      const hit = ray.intersectObjects([...valeTargets].filter((o) => o.visible), true)[0]
+      if (hit) touchVale(hit.point)
+    }
+    addEventListener('pointermove', move, { passive: true })
+    document.documentElement.addEventListener('pointerleave', leave)
+    addEventListener('click', click)
+    return () => {
+      removeEventListener('pointermove', move)
+      document.documentElement.removeEventListener('pointerleave', leave)
+      removeEventListener('click', click)
+      towerPointer.has = false
+    }
+  }, [camera, gl])
   return null
 }
 
 /** The sky dome rides with the camera: at KF1 (1.6 km out) its far side would otherwise pass the 6 km far plane. */
 function Sky() {
   const geo = useMemo(createSkyGeometry, [])
-  const mat = useMemo(() => createSkyMaterial(readSkyPalette()), [])
+  const mat = useMemo(() => createSkyMaterial(readGoldenPalette()), [])
   const dome = useRef<THREE.Mesh>(null)
   useEffect(() => () => {
     geo.dispose()
     mat.dispose()
   }, [geo, mat])
   useFrame(({ camera }) => {
-    mat.uniforms.uSky!.value = towerState.sky
     dome.current?.position.copy(camera.position)
   })
   return <mesh ref={dome} name="sky" geometry={geo} material={mat} renderOrder={-1} frustumCulled={false} />
-}
-
-/** The sky's reflection colours right now, shared by the city and the river (one computation per frame). */
-const skyNow: SkyNow = { zenith: new THREE.Color(), horizon: new THREE.Color(), sunAmt: 1 }
-function SkyNowDriver() {
-  const palette = useMemo(readSkyPalette, [])
-  useFrame(() => {
-    skyAt(palette, towerState.sky, skyNow)
-  }, -3)
-  return null
 }
 
 // the scene's chunk loads during the preloader: start fetching the models at once
@@ -140,14 +178,18 @@ function tiersOf(families: Float32Array[]) {
       const k = 0.55 + rnd() * 0.25
       const h = sc.y * (0.08 + rnd() * 0.14)
       m.compose(p.setY(sc.y), q, sc.set(sc.x * k, h, sc.z * k)).toArray(out, out.length)
+      // a third, slimmer tier on a third of them: the setback crowns of the older towers
+      if (rnd() < 0.33) {
+        const y2 = sc.y + h
+        m.compose(p.setY(y2), q, sc.set(sc.x * 0.6, h * 0.7, sc.z * 0.6)).toArray(out, out.length)
+      }
     }
   }
   return new Float32Array(out)
 }
 
 function City() {
-  const palette = useMemo(readCityPalette, [])
-  const mat = useMemo(() => createBuildingMaterial(palette, readSunColor()), [palette])
+  const mat = useMemo(() => createBuildingMaterial(readGoldenPalette(), readCityPalette()), [])
   const geo = useMemo(createBuildingGeometry, [])
   const layout = useMemo(() => {
     const city = buildCity()
@@ -159,7 +201,6 @@ function City() {
       { key: 'tiers', matrices: tiers, count: tiers.length / 16 },
     ]
   }, [])
-  const fog = useFogColors()
   const refs = useRef<(THREE.InstancedMesh | null)[]>([])
   useLayoutEffect(() => {
     layout.forEach((f, i) => {
@@ -175,13 +216,7 @@ function City() {
     mat.dispose()
   }, [geo, mat])
   useFrame((state) => {
-    const u = mat.uniforms
-    u.uLit!.value = towerState.litWindows
-    u.uTime!.value = state.clock.elapsedTime
-    mix3(u.uFogColor!.value as THREE.Color, fog, towerState.sky)
-    ;(u.uSkyZenith!.value as THREE.Color).copy(skyNow.zenith)
-    ;(u.uSkyHorizon!.value as THREE.Color).copy(skyNow.horizon)
-    u.uSunAmt!.value = skyNow.sunAmt
+    mat.uniforms.uTime!.value = state.clock.elapsedTime
   })
   return (
     <group>
@@ -194,21 +229,11 @@ function City() {
 
 /** Ground both sides of the river, and the river itself: an analytic water shader (no reflection pass). */
 function Ground() {
-  const ground = useMemo(() => readTokenColor('--void-2'), [])
-  const water = useMemo(
-    () => createWaterMaterial(readTokenColor('--void'), readTokenColor('--glass-tower'), readTokenColor('--window-1'), readSunColor()),
-    [],
-  )
-  const fog = useFogColors()
+  const ground = useMemo(() => readTokenColor('--steel-800'), [])
+  const water = useMemo(() => createWaterMaterial(readGoldenPalette(), readTokenColor('--glass-tower'), readTokenColor('--window-1')), [])
   useEffect(() => () => water.dispose(), [water])
   useFrame((state) => {
-    const u = water.uniforms
-    u.uTime!.value = state.clock.elapsedTime
-    u.uLit!.value = towerState.litWindows
-    mix3(u.uFogColor!.value as THREE.Color, fog, towerState.sky)
-    ;(u.uSkyZenith!.value as THREE.Color).copy(skyNow.zenith)
-    ;(u.uSkyHorizon!.value as THREE.Color).copy(skyNow.horizon)
-    u.uSunAmt!.value = skyNow.sunAmt
+    water.uniforms.uTime!.value = state.clock.elapsedTime
   })
   return (
     <group>
@@ -227,76 +252,75 @@ function Ground() {
   )
 }
 
+/**
+ * Golden hour, from the first frame to the last: a warm grazing sun from the south-west (--sun-key, 2.4), a
+ * hemisphere fill (sky --window-2 over --hemi-ground, 1.1), and the haze three's own materials fog into.
+ * The light never changes with the scroll, so no shot ever drops into night.
+ */
 function Lights() {
   const { scene } = useThree()
-  const fog = useFogColors()
-  const horizon = useMemo(() => [readSunColor(), readTokenColor('--sky-2'), readTokenColor('--void-2')], [])
-  const ground = useMemo(() => readTokenColor('--void'), [])
-  const sunColor = useMemo(readSunColor, [])
-  const ice = useMemo(() => readTokenColor('--prism-ice'), [])
-  const hemi = useRef<THREE.HemisphereLight>(null)
+  const palette = useMemo(readGoldenPalette, [])
   const sun = useRef<THREE.DirectionalLight>(null)
-  const rim = useRef<THREE.DirectionalLight>(null)
   useEffect(() => {
-    scene.fog = new THREE.FogExp2(fog[0]!.clone(), FOG_DENSITY)
+    scene.fog = new THREE.FogExp2(hazeColor(palette), FOG_DENSITY)
     return () => {
       scene.fog = null
     }
-  }, [scene, fog])
-  useFrame(() => {
-    const s = towerState.sky
-    if (scene.fog) mix3(scene.fog.color, fog, s)
-    if (hemi.current) mix3(hemi.current.color, horizon, s)
-    const t = towerState.t
-    if (sun.current) sun.current.intensity = 0.6 * (1 - THREE.MathUtils.clamp((t - CRASH_AT) / 0.1, 0, 1))
-    if (rim.current) rim.current.intensity = t >= 0.84 ? 0.6 : 0.3
+  }, [scene, palette])
+  // the sun stays a direction: its light always comes from SUN_DIR, wherever the camera is
+  useFrame(({ camera }) => {
+    const s = sun.current
+    if (!s) return
+    s.position.copy(camera.position).addScaledVector(SUN_DIR, 1000)
+    s.target.position.copy(camera.position)
+    s.target.updateMatrixWorld()
   })
   return (
     <>
-      <hemisphereLight ref={hemi} args={[horizon[0], ground, 0.35]} />
-      {/* the setting sun, west and grazing: a copper edge on the tower's west face */}
-      <directionalLight ref={sun} color={sunColor} intensity={0.6} position={[-1000, 40, -350]} />
-      <directionalLight ref={rim} color={ice} intensity={0.3} position={[-120, 1000, -160]} />
+      <hemisphereLight args={[palette.hemiSky, palette.ground, LIGHT.hemi]} />
+      <directionalLight ref={sun} color={palette.sun} intensity={LIGHT.sun} />
     </>
   )
 }
 
-/** Vale's studio: three vertical strips that carve the V silhouette (chrome needs something to reflect). */
 /**
- * What the Vales' chrome reflects: a real dusk HDRI (Poly Haven, CC0) with studio strips over it, two cool
- * verticals and an ice rim behind. Its intensity follows the hour: full at sunset, lower at blue hour,
- * lowest at night, so the chrome dims with the sky instead of glowing in the dark.
+ * What the Vales' chrome reflects: a real sunset HDRI (Poly Haven, CC0) with studio strips over it (two cool
+ * verticals carving the silhouette, a warm one on the sun's side), at the golden hour's 1.35.
  */
 function ValeLight() {
   const ice = useMemo(() => readTokenColor('--prism-ice'), [])
+  const sun = useMemo(() => readTokenColor('--sun-key'), [])
   const { scene } = useThree()
-  useFrame(() => {
-    const s = towerState.sky
-    scene.environmentIntensity = s < 1 ? THREE.MathUtils.lerp(1, 0.62, s) : THREE.MathUtils.lerp(0.62, 0.42, s - 1)
-  })
+  useEffect(() => {
+    scene.environmentIntensity = LIGHT.env
+    return () => {
+      scene.environmentIntensity = 1
+    }
+  }, [scene])
   return (
     <Environment files="/hdri/nyc-sunset.hdr" resolution={256} frames={1}>
-      <Lightformer form="rect" intensity={1.3} position={[-4, 1, 2]} rotation-y={Math.PI / 2.5} scale={[1, 6, 1]} />
-      <Lightformer form="rect" intensity={1.7} position={[4, 1, 2]} rotation-y={-Math.PI / 2.5} scale={[1, 6, 1]} />
-      <Lightformer form="rect" intensity={2.2} color={ice} position={[0, 2, -5]} scale={[1.2, 6, 1]} />
+      <Lightformer form="rect" intensity={1.2} position={[-4, 1, 2]} rotation-y={Math.PI / 2.5} scale={[1, 6, 1]} />
+      <Lightformer form="rect" intensity={1.6} position={[4, 1, 2]} rotation-y={-Math.PI / 2.5} scale={[1, 6, 1]} />
+      <Lightformer form="rect" intensity={2.4} color={sun} position={[-3, 0.6, 4]} rotation-y={-Math.PI / 5} scale={[2.5, 2, 1]} />
+      <Lightformer form="rect" intensity={1.8} color={ice} position={[0, 2, -5]} scale={[1.2, 6, 1]} />
     </Environment>
   )
 }
 
 /**
- * The tower's reflections: a 128 px cube of the sky dome alone (one mesh, not the city), re-rendered only when
- * the sky has moved on by a step. Cheap enough to never show in a frame, unlike a cube of the whole scene.
+ * The tower's reflections: a 128 px cube of the sky dome alone (one mesh, not the city). The sky never changes,
+ * so it renders once.
  */
 function TowerWithSky({ reduced, lowPower }: { reduced: boolean; lowPower: boolean }) {
   const { gl } = useThree()
   const rt = useMemo(() => new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType }), [])
   const env = useMemo(() => {
     const scene = new THREE.Scene()
-    const mat = createSkyMaterial(readSkyPalette())
+    const mat = createSkyMaterial(readGoldenPalette())
     scene.add(new THREE.Mesh(createSkyGeometry(), mat))
     return { scene, mat, cube: new THREE.CubeCamera(1, 6000, rt) }
   }, [rt])
-  const last = useRef(-1)
+  const done = useRef(false)
   useEffect(() => () => {
     env.mat.dispose()
     try {
@@ -306,10 +330,8 @@ function TowerWithSky({ reduced, lowPower }: { reduced: boolean; lowPower: boole
     }
   }, [env, rt])
   useFrame(() => {
-    const s = Math.round(towerState.sky * 4) / 4
-    if (s === last.current) return
-    last.current = s
-    env.mat.uniforms.uSky!.value = s
+    if (done.current) return
+    done.current = true
     env.cube.update(gl, env.scene)
     rt.texture.needsPMREMUpdate = true
   })
@@ -325,7 +347,6 @@ function TowerWithSky({ reduced, lowPower }: { reduced: boolean; lowPower: boole
 function Ready({ onReady, capture }: { onReady: () => void; capture: boolean }) {
   const { gl, scene, camera } = useThree()
   const frames = useRef(-1)
-  // Compile every program during the preloader, so the first scroll never waits on a shader.
   const settle = capture ? 8 : 3
   useEffect(() => {
     try {
@@ -386,8 +407,7 @@ function FrameCount() {
 function Stats({ onStats }: { onStats: NonNullable<Props['onStats']> }) {
   const { gl } = useThree()
   const n = useRef(0)
-  // The composer renders several passes per frame and each resets gl.info: count the whole frame
-  // (scene, reflector, cube, post) by resetting by hand, here, before the next frame renders.
+  // The composer renders several passes per frame and each resets gl.info: count the whole frame by hand.
   useEffect(() => {
     gl.info.autoReset = false
     return () => {
@@ -417,7 +437,7 @@ function FpsGuard({ onLevel, onPoster }: { onLevel: (l: number) => void; onPoste
     const fps = s.frames / span
     s.frames = 0
     s.since = now
-    if (span > 1.5 || s.warm > 0) { // a stall (tab switch, GC) or the warm-up: not a measure
+    if (span > 1.5 || s.warm > 0) {
       s.warm = Math.max(0, s.warm - 1)
       return
     }
@@ -461,7 +481,7 @@ export default function TowerScene({ mode, monitor = true, lowPower, reduced, on
         }}
       >
         {mode === 'live' && monitor && <FpsGuard onLevel={setLevel} onPoster={onPoster} />}
-        <SkyNowDriver />
+        {mode !== 'capture' && <PointerInput />}
         <CameraDriver reduced={reduced || capture} />
         <Sky />
         <City />
@@ -473,7 +493,7 @@ export default function TowerScene({ mode, monitor = true, lowPower, reduced, on
           {bloom && (
             // one light bloom; the tone mapping merges into the same pass (without it the composer's output is linear)
             <EffectComposer multisampling={lowPower ? 0 : 4}>
-              <Bloom luminanceThreshold={1.1} intensity={0.85} mipmapBlur radius={0.6} />
+              <Bloom luminanceThreshold={1.15} intensity={0.7} mipmapBlur radius={0.65} />
               <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
             </EffectComposer>
           )}

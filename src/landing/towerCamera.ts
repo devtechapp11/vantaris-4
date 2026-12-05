@@ -1,103 +1,116 @@
 import * as THREE from 'three'
 
 /**
- * Caméra de la landing « Vantaris Tower ». Unité : 1 = 1 mètre.
- * Actes 1–3 : CatmullRomCurve3 KF1 → KF1b → KF2 → KF3 → KF3b → KF3c → KF3d → KF4 (paramétrage uniforme par segment).
- * Règle (vérifiée par scripts/check-camera.mjs) : la caméra ne pénètre jamais l'enveloppe de la tour. Elle reste
- * hors de |x|, |z| < 30 sous la couronne, n'entre dans la couronne que par son portail sud (|x| < 8,
- * 571 < y < 592), et à l'intérieur ne descend jamais sous la terrasse ni ne touche le penthouse.
- * Actes 4–6 : rail vertical verrouillé latéralement (x = −1, z = 35), à ~13 m du Vale de chaque étage. Entre deux
- * étages, la cabine panoramique tourne le regard vers la ville (sinon : 13 m de verre sombre plein cadre, écran noir).
- * Pas de lissage ici : le scrub de ScrollTrigger lisse déjà `t`. Seul ajout : micro-instabilité sur le rooftop.
- * Trois jeux de focales selon l'aspect de l'écran (wide ≥ 1,5 ; narrow 0,65–1,5 : tablette, 4:3 ; phone < 0,65).
- * Actes 6 → 7 : coupe franche du rail extérieur vers l'intérieur du penthouse (PENT_CUT_AT).
+ * The landing camera. 1 unit = 1 metre. One continuous move from the first frame to the last: no hard cut, no
+ * black frame, and (checked by scripts/check-camera.mjs) never inside a wall.
+ *
+ *  1. Approach (t 0 → 0.322): one centripetal CatmullRom through KF1 … KF4 (the rooftop), then out again
+ *     through the crown's south portal (|x| < 8, under the penthouse slab, over the glass railing) to the glass
+ *     cabin waiting at the top of its rail.
+ *  2. Rail (0.322 → 0.805): the panoramic elevator. On each floor the camera stands outside the south facade
+ *     (z ≈ 35) and looks into the trading floor; between floors it rides with the cabin, swinging out west to
+ *     frame it: the lit cabin, the brushed-steel facade streaming past, the golden city beyond.
+ *  3. Penthouse (0.805 → 1): up past the crown's band, in through the open glass door of the penthouse
+ *     (x ≈ −3), around the MD to face him.
+ * Nothing stands still: every act is a slow dolly, so each scroll step moves the image.
+ * Three lens sets by aspect (wide ≥ 1.5; narrow 0.65–1.5: tablets, 4:3; phone < 0.65).
  */
 export const focalToFov = (mm: number) => THREE.MathUtils.radToDeg(2 * Math.atan(12 / mm))
 
 type V3 = readonly [number, number, number]
 type Pose = { pos: V3; target: V3 }
 
+/** The rooftop trio at the railing (x from the MD to the Analyst), and the MD's penthouse mark. */
+export const ROOF_VALES = { xs: [-9.2, -7.2, -5.2] as const, z: 20.8 } as const
+export const PENTHOUSE = { y: 580, height: 6, glassZ: 22.6, md: [3, 580, 20.6] as const, door: { x0: -4.35, x1: -1.65 } }
+/** Floor plates (y of the floor). */
+export const FLOOR_Y = { '01': 150, '02': 300, '03': 450, PH: 570 } as const
+/** The panoramic cabin: centre of its floor in x/z (y rides). */
+export const CABIN_AT = { x: 12, z: 28.1, h: 3.2 } as const
+
+const MD_CHEST: V3 = [3, 581.25, 20.6]
+
 export const KF = {
-  KF1: { pos: [0, 180, 1600], target: [0, 300, 0] },        // Acte 1a — hook sunset, 35 mm
-  KF1b: { pos: [25, 290, 1100], target: [0, 360, 0] },      // Acte 1b — révélation, 50 mm
-  KF2: { pos: [60, 420, 650], target: [0, 450, 0] },        // Acte 2 — tour verrouillée après le crash zoom, 85 mm
-  KF3: { pos: [40, 556, 210], target: [0, 578, 20] },       // montée vers la couronne, toujours dehors, 85 mm
-  KF3b: { pos: [-2, 579, 42], target: [-4, 576, 10] },      // face au portail sud, 12 m devant
-  KF3c: { pos: [-4, 577, 24], target: [-14, 571, -20] },    // dans le portail (|x| < 8), au-dessus du garde-corps
-  // the 180° turn toward the river sweeps west, across the city through the crown's side blades, never at the
-  // dark core: the targets stay far (≥ 40 m) so the look direction turns steadily
-  KF3d: { pos: [-10, 574.5, 15], target: [-60, 569, 26] },
-  // Rooftop: 3/4 behind, on the open terrace under the penthouse slab (deck 570, slab 580), the three Vales
-  // together at the railing, facing the river and the far bank (z 1.8–3.3 km).
+  KF1: { pos: [0, 180, 1600], target: [0, 300, 0] },        // act 1a: the sunset hook, 35 mm
+  KF1b: { pos: [25, 290, 1100], target: [0, 360, 0] },      // act 1b: the reveal, 50 mm
+  KF2: { pos: [60, 420, 650], target: [0, 450, 0] },        // act 2: the tower locked after the crash zoom, 85 mm
+  KF3: { pos: [40, 556, 210], target: [0, 578, 20] },       // climbing to the crown, still outside
+  KF3b: { pos: [-2, 579, 42], target: [-4, 576, 10] },      // facing the south portal, 12 m out
+  KF3c: { pos: [-4, 577, 24], target: [-14, 571, -20] },    // in the portal, above the railing
+  KF3d: { pos: [-10, 574.5, 15], target: [-60, 569, 26] },  // the look sweeps west, across the city
+  // Rooftop: 3/4 behind, on the open terrace under the penthouse slab (deck 570, slab 577.8–580), the three
+  // Vales together at the railing, facing the river and the far bank.
   KF4: { pos: [-13, 572.3, 9], target: [6, 571.4, 48] },
-  // Penthouse (y 580): the MD at the south glass, facing the camera; the skyline behind him, through the glass.
-  KF5: { pos: [3.4, 581.55, 15.2], target: [3, 581.2, 20.6] },
-  KF5_IN: { pos: [3.6, 581.7, 11.5], target: [3, 581.2, 20.6] },
-  PH_OUT: { pos: [-2, 583.4, 46], target: [3, 582, 22] },
+  KF4h: { pos: [-11.9, 572.25, 10.6], target: [6, 571.3, 48] }, // the rooftop's slow dolly toward the railing
+  // out through the portal, over the trio's heads and the railing, turning east to the waiting cabin
+  X1: { pos: [-6.6, 574.6, 19.4], target: [4, 571.8, 52] },
+  X2: { pos: [-3.6, 575.4, 28.5], target: [14, 572.5, 42] },
+  X3: { pos: [-2, 574.8, 37], target: [CABIN_AT.x, 574.65, CABIN_AT.z] },
+  // Penthouse (floor 580): in through the door, around the MD, who faces the camera from the south glass.
+  P0: { pos: [-1.5, 582.3, 37], target: MD_CHEST },
+  P1: { pos: [-3, 581.95, 28.5], target: MD_CHEST },
+  P2: { pos: [-3, 581.8, 20.2], target: MD_CHEST },
+  P3: { pos: [0.4, 581.7, 13.8], target: MD_CHEST },
+  KF5a: { pos: [3.45, 581.6, 14.1], target: [3, 581.2, 20.6] },
+  KF5: { pos: [3.35, 581.55, 15.3], target: [3, 581.2, 20.6] },
 } as const satisfies Record<string, Pose>
 
-/** The rooftop trio at the railing, on the camera's line of sight (x from the MD to the Analyst), and the MD's
- *  penthouse mark. */
-export const ROOF_VALES = { xs: [-9.2, -7.2, -5.2] as const, z: 20.8 } as const
-export const PENTHOUSE = { y: 580, height: 6, glassZ: 22.6, md: [3, 580, 20.6] as const }
-
-/** Focales (mm, équivalent plein format) par format d'écran. */
+/** Focal lengths (mm, full-frame equivalent) per screen shape. */
 export const LENSES = {
   // kf4 / kf5 are wide because Vale is framed whole, at a few metres, with the city behind him.
-  wide: { kf1: 35, kf1b: 50, crash: 85, kf4: 55, floor: 50, kf5: 35 },
-  narrow: { kf1: 21, kf1b: 30, crash: 51, kf4: 34, floor: 24, kf5: 28 },
-  phone: { kf1: 18, kf1b: 24, crash: 40, kf4: 24, floor: 18, kf5: 22 },
+  wide: { kf1: 35, kf1b: 50, crash: 85, kf4: 55, floor: 50, transit: 62, kf5: 35 },
+  narrow: { kf1: 21, kf1b: 30, crash: 51, kf4: 34, floor: 24, transit: 36, kf5: 28 },
+  phone: { kf1: 18, kf1b: 24, crash: 40, kf4: 24, floor: 18, transit: 26, kf5: 22 },
 } as const
 type Lens = keyof (typeof LENSES)['wide']
 
-/** Plateaux des étages (y du sol). */
-export const FLOOR_Y = { '01': 150, '02': 300, '03': 450, PH: 570 } as const
 const railPose = (floorY: number): Pose => ({ pos: [-1, floorY + 1.7, 35], target: [5, floorY + 1.3, 22] })
+/** The end of a floor's hold: 1.8 m closer, a touch to the right (the slow dolly). */
+const railHold = (floorY: number): Pose => ({ pos: [-0.2, floorY + 1.66, 33.4], target: [5, floorY + 1.3, 22] })
 
-// Temps (0–1) → paramètre u de la courbe des actes 1–3, avec des paliers aux labels.
-// u of keyframe i = i / 7 (KF1, KF1b, KF2, KF3, KF3b, KF3c, KF3d, KF4)
-const U = (i: number) => i / 7
+// Approach: time (0–1) → curve parameter u. Every hold still moves (a tenth of the next segment).
+const APPROACH = ['KF1', 'KF1b', 'KF2', 'KF3', 'KF3b', 'KF3c', 'KF3d', 'KF4', 'KF4h', 'X1', 'X2', 'X3'] as const
+const N = APPROACH.length - 1
+const U = (i: number) => i / N
+const DRIFT = 0.1 / N
 const CURVE_MAP: readonly (readonly [number, number])[] = [
-  [0.0, U(0)], [0.03, U(0)],  // KF1 tenu (hook)
-  [0.06, U(1)], [0.08, U(1)], // KF1b tenu (révélation)
-  [0.12, U(2)], [0.18, U(2)], // KF2 tenu (plongée)
-  [0.196, U(3)],              // KF3 (montée)
-  [0.206, U(4)],              // KF3b (devant le portail)
-  [0.214, U(5)],              // KF3c (dans le portail)
-  [0.23, U(6)],               // KF3d (le regard balaie l'ouest)
-  [0.25, U(7)], [0.3, U(7)],  // KF4 tenu (rooftop)
+  [0.0, U(0)], [0.03, U(0) + DRIFT],    // KF1, drifting (the hook)
+  [0.06, U(1)], [0.08, U(1) + DRIFT],   // KF1b (the reveal)
+  [0.12, U(2)], [0.18, U(2) + DRIFT * 0.5], // KF2 (the dive; the crash zoom happens on the way in)
+  [0.196, U(3)],                        // KF3 (climb)
+  [0.206, U(4)],                        // KF3b (before the portal)
+  [0.214, U(5)],                        // KF3c (in the portal)
+  [0.23, U(6)],                         // KF3d (the look sweeps west)
+  [0.25, U(7)], [0.3, U(8)],            // KF4 → KF4h (the rooftop)
+  [0.31, U(9)], [0.316, U(10)], [0.322, U(11)], // out through the portal to the cabin
 ]
-export const ROOF_CUT_AT = 0.33 // coupe franche (fondu 150 ms vers --void) : on sort de la couronne vers le rail
-/** Second hard cut: from the rail outside, into the penthouse (the camera never crosses the glass on screen). */
-export const PENT_CUT_AT = 0.811
+export const RAIL_FROM = 0.322
+export const PENT_FROM = 0.805
 
-// Rail : (t, pose, focale, regard dehors 0–1). Entre deux entrées, interpolation smoothstep. The cut from the
-// rooftop lands already looking out (1); every vertical run turns out and back on its own (transit below).
-const RAIL: readonly (readonly [number, Pose, Lens, number?])[] = [
-  [ROOF_CUT_AT, railPose(FLOOR_Y.PH), 'floor', 1],
-  [0.36, railPose(FLOOR_Y['01']), 'floor'], [0.46, railPose(FLOOR_Y['01']), 'floor'],
-  [0.52, railPose(FLOOR_Y['02']), 'floor'], [0.62, railPose(FLOOR_Y['02']), 'floor'],
-  [0.68, railPose(FLOOR_Y['03']), 'floor'], [0.78, railPose(FLOOR_Y['03']), 'floor'],
-  [PENT_CUT_AT - 0.001, KF.PH_OUT, 'crash'],
-  [PENT_CUT_AT + 0.001, KF.KF5_IN, 'kf5'],
-  [0.84, KF.KF5, 'kf5'], [1.0, KF.KF5, 'kf5'],
+// Rail: (t, pose, lens). Between entries: smoothstep (the cabin accelerates and brakes); vertical runs swing
+// out to frame the cabin (transit, below).
+const RAIL: readonly (readonly [number, Pose, Lens])[] = [
+  [RAIL_FROM, KF.X3, 'floor'],
+  [0.36, railPose(FLOOR_Y['01']), 'floor'], [0.46, railHold(FLOOR_Y['01']), 'floor'],
+  [0.52, railPose(FLOOR_Y['02']), 'floor'], [0.62, railHold(FLOOR_Y['02']), 'floor'],
+  [0.68, railPose(FLOOR_Y['03']), 'floor'], [0.78, railHold(FLOOR_Y['03']), 'floor'],
+  [PENT_FROM, KF.P0, 'floor'],
+]
+
+// Penthouse: time → parameter of its own curve (P0 … KF5), then the slow dolly toward the MD.
+const PENT = ['P0', 'P1', 'P2', 'P3', 'KF5a', 'KF5'] as const
+const PU = (i: number) => i / (PENT.length - 1)
+const PENT_MAP: readonly (readonly [number, number])[] = [
+  [PENT_FROM, PU(0)], [0.815, PU(1)], [0.826, PU(2)], [0.836, PU(3)], [0.845, PU(4)], [1.0, PU(5)],
 ]
 
 const v = (a: V3) => new THREE.Vector3(a[0], a[1], a[2])
-/** Out of the panoramic cabin: south, over the river to the far bank's dense centre (the turn from the floor
- *  sweeps east, across the neighbouring towers), a touch down. */
-const OUT_DIR = new THREE.Vector3(0.35, -0.09, 1).normalize()
-const _dir = new THREE.Vector3()
-const _q = new THREE.Quaternion()
-const _id = new THREE.Quaternion()
-const curves = (last: Pose) => {
-  const kfs: Pose[] = [KF.KF1, KF.KF1b, KF.KF2, KF.KF3, KF.KF3b, KF.KF3c, KF.KF3d, last]
-  return {
-    pos: new THREE.CatmullRomCurve3(kfs.map((k) => v(k.pos)), false, 'centripetal'),
-    target: new THREE.CatmullRomCurve3(kfs.map((k) => v(k.target)), false, 'centripetal'),
-  }
-}
-const CURVE = curves(KF.KF4)
+const curveOf = (names: readonly (keyof typeof KF)[]) => ({
+  pos: new THREE.CatmullRomCurve3(names.map((n) => v(KF[n].pos)), false, 'centripetal'),
+  target: new THREE.CatmullRomCurve3(names.map((n) => v(KF[n].target)), false, 'centripetal'),
+})
+const APPROACH_CURVE = curveOf(APPROACH)
+const PENT_CURVE = curveOf(PENT)
 
 function piecewise(t: number, table: readonly (readonly [number, number])[]): number {
   if (t <= table[0]![0]) return table[0]![1]
@@ -110,54 +123,92 @@ function piecewise(t: number, table: readonly (readonly [number, number])[]): nu
 }
 
 const smooth = (x: number) => x * x * (3 - 2 * x)
+const _a = new THREE.Vector3()
+const _b = new THREE.Vector3()
+const _c = new THREE.Vector3()
+const _q = new THREE.Quaternion()
+const _id = new THREE.Quaternion()
 
-export type CameraSample = { pos: THREE.Vector3; target: THREE.Vector3; fov: number; onRail: boolean }
+/** dir ← slerp(a, b, k) for unit vectors. */
+function slerpDir(a: THREE.Vector3, b: THREE.Vector3, k: number, out: THREE.Vector3) {
+  _q.setFromUnitVectors(a, b)
+  return out.copy(a).applyQuaternion(_id.identity().slerp(_q, k))
+}
 
-/** Échantillonne la caméra. `crash` (0–1) vient de towerState.crash (tween temporel de 0,35 s). */
+export type CameraSample = { pos: THREE.Vector3; target: THREE.Vector3; fov: number; onRail: boolean; cabinY: number }
+
+/** Where the cabin waits before the descent and after the last climb: level with the camera there, so it
+ *  never jumps when the rail takes over or hands back. */
+const CABIN_TOP = KF.X3.pos[1] - 1.7
+const CABIN_PENT = KF.P0.pos[1] - 1.7
+
+/**
+ * Samples the camera. `crash` (0–1) is towerState.crash (a 0.35 s tween in time, not scroll).
+ */
 export function sampleCamera(t: number, crash: number, aspect: number, out: CameraSample): CameraSample {
   const o = aspect < 0.65 ? 'phone' : aspect < 1.5 ? 'narrow' : 'wide'
   const L = LENSES[o]
   const fovOf = (lens: Lens) => focalToFov(L[lens])
-  if (t < ROOF_CUT_AT) {
+  if (t < RAIL_FROM) {
     const u = piecewise(t, CURVE_MAP)
-    CURVE.pos.getPoint(u, out.pos)
-    CURVE.target.getPoint(u, out.target)
+    APPROACH_CURVE.pos.getPoint(u, out.pos)
+    APPROACH_CURVE.target.getPoint(u, out.target)
     let fov: number
     if (u <= U(1)) fov = THREE.MathUtils.lerp(fovOf('kf1'), fovOf('kf1b'), u / U(1))
-    else if (u <= U(2)) fov = THREE.MathUtils.lerp(fovOf('kf1b'), fovOf('crash'), crash) // le seul crash zoom
+    else if (u <= U(2)) fov = THREE.MathUtils.lerp(fovOf('kf1b'), fovOf('crash'), crash) // the one crash zoom
     else if (u <= U(3)) fov = fovOf('crash')
-    else fov = THREE.MathUtils.lerp(fovOf('crash'), fovOf('kf4'), (u - U(3)) / (1 - U(3)))
+    else if (u <= U(7)) fov = THREE.MathUtils.lerp(fovOf('crash'), fovOf('kf4'), (u - U(3)) / (U(7) - U(3)))
+    else if (u <= U(8)) fov = fovOf('kf4')
+    else fov = THREE.MathUtils.lerp(fovOf('kf4'), fovOf('floor'), smooth((u - U(8)) / (U(11) - U(8))))
     out.fov = fov
     out.onRail = false
+    out.cabinY = CABIN_TOP
+    return out
+  }
+  if (t >= PENT_FROM) {
+    const u = piecewise(t, PENT_MAP)
+    PENT_CURVE.pos.getPoint(u, out.pos)
+    PENT_CURVE.target.getPoint(u, out.target)
+    out.fov = THREE.MathUtils.lerp(fovOf('floor'), fovOf('kf5'), smooth(Math.min(1, u / PU(3))))
+    out.onRail = false
+    out.cabinY = CABIN_PENT
     return out
   }
   let i = 1
   while (i < RAIL.length - 1 && t > RAIL[i]![0]) i++
-  const [t0, a, la, oa = 0] = RAIL[i - 1]!
-  const [t1, b, lb, ob = 0] = RAIL[i]!
+  const [t0, a, la] = RAIL[i - 1]!
+  const [t1, b, lb] = RAIL[i]!
   const k = smooth(THREE.MathUtils.clamp((t - t0) / Math.max(t1 - t0, 1e-6), 0, 1))
   out.pos.set(...a.pos).lerp(v(b.pos), k)
-  out.target.set(...a.target).lerp(v(b.target), k)
-  // vertical run: look out at the city on the way, back at the floor (or the penthouse glass) on arrival
-  const transit = Math.abs(a.pos[1] - b.pos[1]) > 20 ? Math.pow(Math.sin(Math.PI * k), 0.6) : 0
-  const w = Math.max(THREE.MathUtils.lerp(oa, ob, k), transit)
+  // look directions slerp (targets lerped across a big turn would pass close to the camera)
+  const dirA = _a.set(...a.target).sub(_c.set(...a.pos)).normalize()
+  const dirB = _b.set(...b.target).sub(_c.set(...b.pos)).normalize()
+  const dir = slerpDir(dirA, dirB, k, new THREE.Vector3())
+  const cabinEye = out.pos.y - 1.7
+  // vertical run: swing out west of the cabin and frame it (the cabin rides level with the camera)
+  const run = Math.abs(a.pos[1] - b.pos[1]) > 20
+  const w = run ? Math.pow(Math.sin(Math.PI * k), 0.55) : 0
+  let fov = THREE.MathUtils.lerp(fovOf(la), fovOf(lb), k)
   if (w > 0) {
-    _dir.subVectors(out.target, out.pos).normalize()
-    _q.setFromUnitVectors(_dir, OUT_DIR)
-    _dir.applyQuaternion(_id.identity().slerp(_q, w))
-    out.target.copy(out.pos).addScaledVector(_dir, 50)
+    _c.set(-7.5, out.pos.y + 0.9, 41.5)
+    out.pos.lerp(_c, w)
+    const toCabin = _a.set(CABIN_AT.x, cabinEye + 1.55, CABIN_AT.z).sub(out.pos).normalize()
+    slerpDir(dir, toCabin, w, dir)
+    fov = THREE.MathUtils.lerp(fov, fovOf('transit'), w)
   }
-  out.fov = THREE.MathUtils.lerp(fovOf(la), fovOf(lb), k)
+  out.target.copy(out.pos).addScaledVector(dir, 30)
+  out.fov = fov
   out.onRail = true
+  out.cabinY = cabinEye
   return out
 }
 
-/** Hauteur de la cabine d'ascenseur : elle suit la caméra sur le rail, sinon elle attend à l'étage 01. */
-export function cabinY(sample: CameraSample): number {
-  return sample.onRail ? sample.pos.y - 1.7 : FLOOR_Y['01']
+/** Pointer parallax amplitude at a given camera → target distance (m of lateral travel, capped near walls). */
+export function parallaxReach(dist: number) {
+  return Math.min(dist * 0.03, 1.6)
 }
 
-/** Micro-instabilité « épaule » (0,1–0,3°) uniquement pendant le rooftop ; 0 en reduced-motion. */
+/** Shoulder micro-instability (0.1–0.3°), on the rooftop only; 0 under reduced motion. */
 export function rooftopShake(t: number, time: number, reduced: boolean): { pitch: number; yaw: number } {
   if (reduced || t < 0.24 || t > 0.3) return { pitch: 0, yaw: 0 }
   const deg = THREE.MathUtils.degToRad

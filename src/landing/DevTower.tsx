@@ -52,7 +52,7 @@ export default function DevTower() {
           <div className="tw-dev-acts">
             {ACTS.map((a) => <button key={a.id} type="button" onClick={() => setT(a.at)}>{a.id}</button>)}
           </div>
-          <p>{fps} fps · {stats.calls} draw calls · {(stats.triangles / 1000).toFixed(0)}k triangles</p>
+          <p>{fps} fps, {stats.calls} draw calls, {(stats.triangles / 1000).toFixed(0)}k triangles</p>
         </div>
       )}
     </div>

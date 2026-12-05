@@ -126,7 +126,7 @@ export default function FirstDealCard({ reduced, guest, sound = (fn) => fn(sfx),
   if (FIRST_DEAL.kind !== 'mcq') return null;
   return (
     <div className="st-deal" onPointerDown={(e) => (point.current = { x: e.clientX, y: e.clientY })}>
-      <p className="st-kicker">Deal #{FIRST_DEAL_TICKET.number} · 15 seconds</p>
+      <p className="st-kicker">Deal #{FIRST_DEAL_TICKET.number} — 15 seconds</p>
       <McqCard ref={card} ex={FIRST_DEAL} value={choice} onChange={setChoice} verdict={verdict} />
       {!verdict ? (
         <button type="button" className="btn btn--primary btn--lg st-cta" disabled={!choice || busy} onClick={check}>

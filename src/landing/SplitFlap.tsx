@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 export type Floor = '01' | '02' | '03' | 'MD'
 const DRUM: readonly string[] = ['01', '02', '03', 'MD', '', '']
 const FLAP_MS = 90
-const LABEL: Record<Floor, string> = { '01': 'Floor 01 · Analyst', '02': 'Floor 02 · Associate', '03': 'Floor 03 · Vice President', MD: 'Rooftop · Managing Director' }
+const LABEL: Record<Floor, string> = { '01': 'Floor 01, Analyst', '02': 'Floor 02, Associate', '03': 'Floor 03, Vice President', MD: 'Managing Director' }
 
 type Props = { floor: Floor; onFlap?: () => void }
 

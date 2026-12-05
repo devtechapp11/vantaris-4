@@ -43,13 +43,18 @@
   --prism-edge: linear-gradient(90deg, transparent, var(--prism-ice), var(--prism-lilac), var(--prism-peach), transparent);
   /* ---------- Functional (always with an icon) ---------- */
   /* Vantaris Tower (landing): the skyline, the lit windows, the desks' cloth, the ticket paper.
-     --sunset-warm only lights the act 1 sky and sun (src/landing/cityMaterials.ts). */
+     Golden hour, held from the first frame to the penthouse. The sunset tokens (gold, warm, sun key) light
+     the landing's 3D scene only (sky, lights, shaders: see scripts/check-palette.mjs), never the interface. */
   --glass-tower: #0B1220;
   --sky-1: #0E1A2E;
   --sky-2: #233A5C;
+  --sky-zenith: #132238;
   --sky-sunset: #1A2740;
   --horizon-sunset: #C9B8C4;
+  --sunset-gold: #F2B07E;
   --sunset-warm: #E89A6B;
+  --sun-key: #FFD6B0;
+  --hemi-ground: #2A3B55;
   --window-1: #E6EDF5;
   --window-2: #C9D6E3;
   --fabric-analyst: #2A2E35;
