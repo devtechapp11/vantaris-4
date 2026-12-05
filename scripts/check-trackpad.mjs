@@ -30,7 +30,8 @@ for (const v of VIEWS) {
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(`${base}/`, { waitUntil: 'networkidle' })
   // the preloader lifts once every shader is compiled and the first frames are drawn
-  await page.waitForSelector('.tw-preloader.is-gone', { timeout: 60_000 }).catch(() => errors.push('the preloader never lifted'))
+  // 'attached': once lifted, the preloader fades out (hidden), it does not leave the DOM
+  await page.waitForSelector('.tw-preloader.is-gone', { state: 'attached', timeout: 60_000 }).catch(() => errors.push('the preloader never lifted'))
   // the cursor is on the page before the hand goes to the trackpad (its first hover is not part of a scroll)
   await page.mouse.move(v.width * v.pointer[0], v.height * v.pointer[1])
   await page.waitForTimeout(1500)
