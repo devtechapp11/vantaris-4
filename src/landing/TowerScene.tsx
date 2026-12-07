@@ -7,9 +7,13 @@ import * as THREE from 'three'
 import {
   createBuildingGeometry, createBuildingMaterial, createSkyGeometry, createSkyMaterial, createWaterMaterial,
   hazeColor, LIGHT, readCityPalette, readGoldenPalette, readTokenColor, SUN_DIR,
+  createBeaconMaterial,
+  createRoofKitMaterial,
+  createTrafficMaterial,
 } from './cityMaterials'
 import { BANK, buildCity, buildFarBank, FAMILIES } from './cityLayout'
-import { parallaxReach, rooftopShake, sampleCamera, type CameraSample } from './towerCamera'
+import { followCamera, parallaxReach, rooftopShake, sampleCamera, type CameraSample } from './towerCamera'
+import { CAM_DAMP, CAM_LEASH, damp } from './towerFeel'
 import { towerState } from './towerTimeline'
 import { preloadVales } from './ValeFigure'
 import { preloadTower } from './TowerModel'
@@ -35,17 +39,28 @@ const _up = new THREE.Vector3()
 const _dir = new THREE.Vector3()
 const UP = new THREE.Vector3(0, 1, 0)
 
-function CameraDriver({ reduced }: { reduced: boolean }) {
+function CameraDriver({ reduced, snap }: { reduced: boolean; snap: boolean }) {
   const { camera, size } = useThree()
   const sample = useMemo<CameraSample>(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, onRail: false, cabinY: 0 }), [])
-  // the camera's pose IS the sample: 1:1 with the scroll (Lenis already smooths it), nothing trails behind
-  const eased = sample
+  // what the frame shows: the sample, damped (CAM_DAMP) and leashed to it (towerFeel.ts). A capture snaps.
+  const eased = useMemo(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), cabinY: 0, primed: false }), [])
   useFrame((state, dt) => {
     const cam = camera as THREE.PerspectiveCamera
     const t = towerState.t
     const aspect = size.width / Math.max(1, size.height)
     sampleCamera(t, towerState.crash, aspect, sample)
     const d = Math.min(dt, 0.1)
+    if (snap || !eased.primed) {
+      eased.pos.copy(sample.pos)
+      eased.target.copy(sample.target)
+      eased.cabinY = sample.cabinY
+      eased.primed = true
+    } else {
+      followCamera(eased.pos, sample.pos, d)
+      followCamera(eased.target, sample.target, d, CAM_LEASH * 3)
+      // the panoramic cabin: the same damp and the same leash as the camera, so it rides level with it
+      eased.cabinY = THREE.MathUtils.clamp(damp(eased.cabinY, sample.cabinY, CAM_DAMP, d), sample.cabinY - CAM_LEASH, sample.cabinY + CAM_LEASH)
+    }
     // the cursor: damped here, once per frame, for the parallax and the Vales' heads
     const p = towerPointer
     p.sx = reduced ? 0 : THREE.MathUtils.damp(p.sx, p.has ? p.x : 0, POINTER_DAMP, d)
@@ -78,12 +93,10 @@ function CameraDriver({ reduced }: { reduced: boolean }) {
     } else if (cam.view?.enabled) {
       cam.clearViewOffset()
     }
-    if (Math.abs(cam.fov - eased.fov) > 0.01 || shifted) {
-      cam.fov = eased.fov
+    if (Math.abs(cam.fov - sample.fov) > 0.01 || shifted) {
+      cam.fov = sample.fov
       cam.updateProjectionMatrix()
     }
-    // the cabin stays locked to the camera (it rides level with it on the rail): damping one and not the other
-    // would slide the cabin through the frame on the fast runs between floors
     towerLive.cabinSpeed = d > 0 ? Math.abs(eased.cabinY - towerLive.cabinY) / d : 0
     towerLive.cabinY = eased.cabinY
     towerLive.camY = cam.position.y
@@ -155,9 +168,15 @@ function Sky() {
 preloadVales()
 preloadTower()
 
-/** Stepped crowns: on most towers over 140 m, a narrower tier on the roof, so the skyline is not all boxes. */
+type Roof = { x: number; z: number; y: number; w: number; d: number; q: THREE.Quaternion; tall: boolean }
+
+/**
+ * Stepped crowns: on most towers over 140 m, a narrower tier on the roof, so the skyline is not all boxes. Also
+ * returns every building's top roof (after its tiers), for the roof kit.
+ */
 function tiersOf(families: Float32Array[]) {
   const out: number[] = []
+  const roofs: Roof[] = []
   const m = new THREE.Matrix4()
   const p = new THREE.Vector3()
   const q = new THREE.Quaternion()
@@ -167,18 +186,71 @@ function tiersOf(families: Float32Array[]) {
   for (const arr of families) {
     for (let i = 0; i < arr.length; i += 16) {
       m.fromArray(arr, i).decompose(p, q, sc)
+      const roof: Roof = { x: p.x, z: p.z, y: sc.y, w: sc.x, d: sc.z, q: q.clone(), tall: sc.y > 200 }
+      roofs.push(roof)
       if (sc.y < 140 || rnd() > 0.65) continue
       const k = 0.55 + rnd() * 0.25
       const h = sc.y * (0.08 + rnd() * 0.14)
       m.compose(p.setY(sc.y), q, sc.set(sc.x * k, h, sc.z * k)).toArray(out, out.length)
+      roof.y += h
+      roof.w = sc.x
+      roof.d = sc.z
       // a third, slimmer tier on a third of them: the setback crowns of the older towers
       if (rnd() < 0.33) {
-        const y2 = sc.y + h
+        const y2 = roof.y // the first tier's top (sc now holds the tier's own size)
         m.compose(p.setY(y2), q, sc.set(sc.x * 0.6, h * 0.7, sc.z * 0.6)).toArray(out, out.length)
+        roof.y += h * 0.7
+        roof.w = sc.x
+        roof.d = sc.z
       }
     }
   }
-  return new Float32Array(out)
+  return { tiers: new Float32Array(out), roofs }
+}
+
+/**
+ * The roof kit, on every building over 40 m: a parapet (four low walls), one or two plant rooms or cooling
+ * blocks, and on a third of the towers over 200 m a thin mast with its aviation light (returned apart, as
+ * points). Deterministic; no monument, nothing recognisable.
+ */
+function roofKitOf(roofs: Roof[]) {
+  const out: number[] = []
+  const lights: number[] = []
+  const phases: number[] = []
+  const m = new THREE.Matrix4()
+  const p = new THREE.Vector3()
+  const o = new THREE.Vector3()
+  const sc = new THREE.Vector3()
+  let seed = 977
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  const box = (r: Roof, ox: number, oz: number, y: number, sx: number, sy: number, sz: number) => {
+    o.set(ox, 0, oz).applyQuaternion(r.q)
+    m.compose(p.set(r.x + o.x, y, r.z + o.z), r.q, sc.set(sx, sy, sz)).toArray(out, out.length)
+  }
+  for (const r of roofs) {
+    if (r.y < 40) continue
+    const ph = 1.1
+    box(r, 0, r.d / 2 - 0.2, r.y, r.w, ph, 0.4)
+    box(r, 0, -r.d / 2 + 0.2, r.y, r.w, ph, 0.4)
+    box(r, r.w / 2 - 0.2, 0, r.y, 0.4, ph, r.d)
+    box(r, -r.w / 2 + 0.2, 0, r.y, 0.4, ph, r.d)
+    const n = 1 + (rnd() < 0.5 ? 1 : 0)
+    for (let k = 0; k < n; k++) {
+      const w = r.w * (0.2 + rnd() * 0.25)
+      const d = r.d * (0.2 + rnd() * 0.25)
+      box(r, (rnd() - 0.5) * (r.w - w - 2), (rnd() - 0.5) * (r.d - d - 2), r.y, w, 2.5 + rnd() * 4, d)
+    }
+    if (r.tall && rnd() < 0.35) {
+      const mh = 14 + rnd() * 26
+      const ox = (rnd() - 0.5) * r.w * 0.4
+      const oz = (rnd() - 0.5) * r.d * 0.4
+      box(r, ox, oz, r.y, 0.7, mh, 0.7)
+      o.set(ox, 0, oz).applyQuaternion(r.q)
+      lights.push(r.x + o.x, r.y + mh + 0.4, r.z + o.z)
+      phases.push(rnd())
+    }
+  }
+  return { kit: new Float32Array(out), lights: new Float32Array(lights), phases: new Float32Array(phases) }
 }
 
 function City() {
@@ -187,35 +259,63 @@ function City() {
   const layout = useMemo(() => {
     const city = buildCity()
     const bank = buildFarBank()
-    const tiers = tiersOf([...FAMILIES.map((f) => city[f.id]), ...bank])
-    return [
-      ...FAMILIES.map((f) => ({ key: f.id, matrices: city[f.id], count: f.count })),
-      ...bank.map((m, k) => ({ key: BANK[k]!.id, matrices: m, count: BANK[k]!.count })),
-      { key: 'tiers', matrices: tiers, count: tiers.length / 16 },
-    ]
+    const { tiers, roofs } = tiersOf([...FAMILIES.map((f) => city[f.id]), ...bank])
+    const { kit, lights, phases } = roofKitOf(roofs)
+    return {
+      boxes: [
+        ...FAMILIES.map((f) => ({ key: f.id, matrices: city[f.id], count: f.count })),
+        ...bank.map((m, k) => ({ key: BANK[k]!.id, matrices: m, count: BANK[k]!.count })),
+        { key: 'tiers', matrices: tiers, count: tiers.length / 16 },
+      ],
+      kit,
+      lights,
+      phases,
+    }
   }, [])
+  const kitMat = useMemo(() => createRoofKitMaterial(readGoldenPalette(), readCityPalette()), [])
+  const gl = useThree((s) => s.gl)
+  const beaconMat = useMemo(() => createBeaconMaterial(readTokenColor('--beacon'), gl.getPixelRatio()), [gl])
+  const beaconGeo = useMemo(() => {
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(layout.lights, 3))
+    g.setAttribute('aPhase', new THREE.BufferAttribute(layout.phases, 1))
+    return g
+  }, [layout])
+  const kitRef = useRef<THREE.InstancedMesh>(null)
   const refs = useRef<(THREE.InstancedMesh | null)[]>([])
   useLayoutEffect(() => {
-    layout.forEach((f, i) => {
+    layout.boxes.forEach((f, i) => {
       const m = refs.current[i]
       if (!m) return
       m.instanceMatrix.array.set(f.matrices)
       m.instanceMatrix.needsUpdate = true
       m.computeBoundingSphere()
     })
+    const k = kitRef.current
+    if (k) {
+      k.instanceMatrix.array.set(layout.kit)
+      k.instanceMatrix.needsUpdate = true
+      k.computeBoundingSphere()
+    }
   }, [layout])
   useEffect(() => () => {
     geo.dispose()
     mat.dispose()
-  }, [geo, mat])
+    kitMat.dispose()
+    beaconMat.dispose()
+    beaconGeo.dispose()
+  }, [geo, mat, kitMat, beaconMat, beaconGeo])
   useFrame((state) => {
     mat.uniforms.uTime!.value = state.clock.elapsedTime
+    beaconMat.uniforms.uTime!.value = state.clock.elapsedTime
   })
   return (
     <group>
-      {layout.map((f, i) => (
+      {layout.boxes.map((f, i) => (
         <instancedMesh key={f.key} ref={(m) => { refs.current[i] = m }} args={[geo, mat, f.count]} />
       ))}
+      <instancedMesh ref={kitRef} args={[geo, kitMat, layout.kit.length / 16]} />
+      <points geometry={beaconGeo} material={beaconMat} frustumCulled={false} />
     </group>
   )
 }
@@ -224,9 +324,14 @@ function City() {
 function Ground() {
   const ground = useMemo(() => readTokenColor('--steel-800'), [])
   const water = useMemo(() => createWaterMaterial(readGoldenPalette(), readTokenColor('--glass-tower'), readTokenColor('--window-1')), [])
-  useEffect(() => () => water.dispose(), [water])
+  const traffic = useMemo(() => createTrafficMaterial(readGoldenPalette(), readTokenColor('--window-1'), readTokenColor('--beacon')), [])
+  useEffect(() => () => {
+    water.dispose()
+    traffic.dispose()
+  }, [water, traffic])
   useFrame((state) => {
     water.uniforms.uTime!.value = state.clock.elapsedTime
+    traffic.uniforms.uTime!.value = state.clock.elapsedTime
   })
   return (
     <group>
@@ -237,6 +342,10 @@ function Ground() {
       <mesh rotation-x={-Math.PI / 2} position={[0, -0.05, 2600]}>
         <planeGeometry args={[7000, 2400]} />
         <meshStandardMaterial color={ground} roughness={0.95} />
+      </mesh>
+      {/* the avenues' traffic, 2 cm over the street, under the buildings (depth-tested, additive) */}
+      <mesh rotation-x={-Math.PI / 2} position={[0, 0.02, -550]} material={traffic} renderOrder={1}>
+        <planeGeometry args={[3000, 2000]} />
       </mesh>
       <mesh rotation-x={-Math.PI / 2} position={[0, 0, 1000]} material={water}>
         <planeGeometry args={[7000, 800]} />
@@ -250,6 +359,11 @@ function Ground() {
  * hemisphere fill (sky --window-2 over --hemi-ground, 1.1), and the haze three's own materials fog into.
  * The light never changes with the scroll, so no shot ever drops into night.
  */
+/** Between the rooftop trio (x −9 … −5, y 570) and the penthouse MD (3, 580): the sun's shadow map covers both. */
+const SHADOW_AT = new THREE.Vector3(-3, 575, 20.7)
+/** One shadow map, never re-rendered on its own (the warm-up draws it once). Stable: R3F re-applies it on change. */
+const SHADOWS = { enabled: true, type: THREE.PCFShadowMap, autoUpdate: false } as const
+
 function Lights() {
   const { scene } = useThree()
   const palette = useMemo(readGoldenPalette, [])
@@ -260,18 +374,36 @@ function Lights() {
       scene.fog = null
     }
   }, [scene, palette])
-  // the sun stays a direction: its light always comes from SUN_DIR, wherever the camera is
-  useFrame(({ camera }) => {
+  // The sun is a direction (SUN_DIR, 7° above the south-west horizon): a directional light lights everything the
+  // same wherever it stands, so it stands still, aimed at the crown. There it casts the Vales' real shadows on
+  // the terrace and the penthouse floor: a 2048² map, 2.4 cm a texel over the crown, rendered ONCE (in the
+  // warm-up, every figure shown), since neither the sun nor the figures' stance move (autoUpdate off).
+  useLayoutEffect(() => {
     const s = sun.current
     if (!s) return
-    s.position.copy(camera.position).addScaledVector(SUN_DIR, 1000)
-    s.target.position.copy(camera.position)
+    s.target.position.copy(SHADOW_AT)
+    s.position.copy(SHADOW_AT).addScaledVector(SUN_DIR, 60)
     s.target.updateMatrixWorld()
-  })
+    s.updateMatrixWorld()
+    const cam = s.shadow.camera as THREE.OrthographicCamera
+    cam.left = -12
+    cam.right = 12
+    cam.top = 10
+    cam.bottom = -10
+    cam.near = 20
+    cam.far = 100
+    cam.updateProjectionMatrix()
+    s.shadow.mapSize.set(2048, 2048)
+    s.shadow.bias = -0.0005
+    s.shadow.normalBias = 0.02
+    s.shadow.radius = 3 // soft PCF edges (PCFSoftShadowMap was removed from three in r186: PCF with a radius)
+    s.shadow.autoUpdate = false
+    s.shadow.needsUpdate = true
+  }, [])
   return (
     <>
       <hemisphereLight args={[palette.hemiSky, palette.ground, LIGHT.hemi]} />
-      <directionalLight ref={sun} color={palette.sun} intensity={LIGHT.sun} />
+      <directionalLight ref={sun} color={palette.sun} intensity={LIGHT.sun} castShadow />
     </>
   )
 }
@@ -301,35 +433,39 @@ function ValeLight() {
 }
 
 /**
- * The tower's reflections: a 128 px cube of the sky dome alone (one mesh, not the city). The sky never changes,
- * so it renders once.
+ * The tower's reflections: a 256 px cube of the golden-hour world (sky, the whole city, the river), rendered once
+ * from just south of the crown with the tower itself hidden. The glass facades, the polished terrace and the
+ * railing's chrome mirror the real skyline (as Hudson Yards' glass does), not only the sky. Nothing in it moves,
+ * so it renders once, in the warm-up frames.
  */
 function TowerWithSky({ reduced, lowPower }: { reduced: boolean; lowPower: boolean }) {
-  const { gl } = useThree()
-  const rt = useMemo(() => new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType }), [])
-  const env = useMemo(() => {
-    const scene = new THREE.Scene()
-    const mat = createSkyMaterial(readGoldenPalette())
-    scene.add(new THREE.Mesh(createSkyGeometry(), mat))
-    return { scene, mat, cube: new THREE.CubeCamera(1, 6000, rt) }
+  const { gl, scene } = useThree()
+  const rt = useMemo(() => new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType }), [])
+  const cube = useMemo(() => {
+    const c = new THREE.CubeCamera(1, 6000, rt)
+    c.position.set(0, 560, 80)
+    return c
   }, [rt])
-  const done = useRef(false)
+  const tower = useRef<THREE.Group>(null)
   useEffect(() => () => {
-    env.mat.dispose()
     try {
       rt.dispose()
     } catch {
       /* the Canvas may have torn the renderer down first */
     }
-  }, [env, rt])
+  }, [rt])
+  const done = useRef(false)
   useFrame(() => {
-    if (done.current) return
+    const g = tower.current
+    if (done.current || !g) return
     done.current = true
-    env.cube.update(gl, env.scene)
+    g.visible = false
+    cube.update(gl, scene)
+    g.visible = true
     rt.texture.needsPMREMUpdate = true
   })
   return (
-    <group>
+    <group ref={tower}>
       <TowerModel envMap={rt.texture} lowPower={lowPower} />
       <Near><TowerVales reduced={reduced} /></Near>
     </group>
@@ -380,6 +516,13 @@ function Ready({ onReady, capture }: { onReady: () => void; capture: boolean }) 
     try {
       gl.setRenderTarget(target)
       compiled = gl.compileAsync(scene, camera)
+      // the sun's one shadow map, drawn now that every figure is shown (Lights). Both flags: a frame drawn before
+      // the figures had loaded already spent the light's own
+      gl.shadowMap.needsUpdate = true
+      scene.traverse((o) => {
+        const l = o as THREE.DirectionalLight
+        if (l.isDirectionalLight && l.castShadow) l.shadow.needsUpdate = true
+      })
       gl.render(scene, camera)
     } catch {
       /* best effort: the first frames compile what is left */
@@ -409,7 +552,7 @@ function Ready({ onReady, capture }: { onReady: () => void; capture: boolean }) 
 
 /**
  * Live mode: the canvas has no requestAnimationFrame loop of its own. The page's GSAP ticker renders it right
- * after Lenis and ScrollTrigger have moved towerState.t (towerFrame, in towerLive.ts): the image and the scroll
+ * after Lenis, ScrollTrigger and t's damp have moved towerState.t (towerFrame, in towerLive.ts): the image and the scroll
  * always belong to the same frame.
  */
 function SharedClock({ active }: { active: boolean }) {
@@ -544,18 +687,16 @@ function TowerScene({ mode, monitor = true, lowPower, reduced, onReady, onPoster
         // The composer does the antialiasing (MSAA), the default framebuffer none.
         gl={{ antialias: false, logarithmicDepthBuffer: false, powerPreference: 'high-performance', preserveDrawingBuffer: capture }}
         camera={{ fov: 54, near: 0.5, far: 6000, position: [0, 180, 1600] }}
+        shadows={SHADOWS}
         onCreated={({ gl }) => {
           gl.toneMapping = THREE.ACESFilmicToneMapping
           gl.outputColorSpace = THREE.SRGBColorSpace
-          // nothing casts a shadow (the Vales stand on baked contact shadows): never re-render a shadow map
-          gl.shadowMap.enabled = false
-          gl.shadowMap.autoUpdate = false
         }}
       >
         {shared && <SharedClock active={active} />}
         {mode === 'live' && monitor && <FpsGuard onLevel={setLevel} onPoster={onPoster} />}
         {mode !== 'capture' && <PointerInput />}
-        <CameraDriver reduced={reduced || capture} />
+        <CameraDriver reduced={reduced || capture} snap={capture} />
         <Sky />
         <City />
         <Ground />

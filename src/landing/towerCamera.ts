@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { CAM_DAMP, CAM_LEASH, damp } from './towerFeel.ts'
 
 /**
  * The landing camera. 1 unit = 1 metre. One continuous move from the first frame to the last: no hard cut, no
@@ -23,6 +24,10 @@ type Pose = { pos: V3; target: V3 }
 /** The rooftop trio at the railing (x from the MD to the Analyst), and the MD's penthouse mark. */
 export const ROOF_VALES = { xs: [-9.2, -7.2, -5.2] as const, z: 20.8 } as const
 export const PENTHOUSE = { y: 580, height: 6, glassZ: 22.6, md: [3, 580, 20.6] as const, door: { x0: -4.35, x1: -1.65 } }
+/** The top faces the Vales stand on: the terrace's polished stone (2 cm proud of the crown's base line, 570) and
+ *  the penthouse's polished floor (its plane sits 5 mm under the slab line, 580). */
+export const DECK_TOP = 570.02
+export const PENT_FLOOR_TOP = 579.995
 /** Floor plates (y of the floor). */
 export const FLOOR_Y = { '01': 150, '02': 300, '03': 450, PH: 570 } as const
 /** The panoramic cabin: centre of its floor in x/z (y rides). */
@@ -106,8 +111,8 @@ const PENT_MAP: readonly (readonly [number, number])[] = [
 
 const v = (a: V3) => new THREE.Vector3(a[0], a[1], a[2])
 const curveOf = (names: readonly (keyof typeof KF)[]) => ({
-  pos: new THREE.CatmullRomCurve3(names.map((n) => v(KF[n].pos)), false, 'centripetal'),
-  target: new THREE.CatmullRomCurve3(names.map((n) => v(KF[n].target)), false, 'centripetal'),
+  pos: new THREE.CatmullRomCurve3(names.map((n) => v(KF[n].pos)), false, 'centripetal', 0.5),
+  target: new THREE.CatmullRomCurve3(names.map((n) => v(KF[n].target)), false, 'centripetal', 0.5),
 })
 const APPROACH_CURVE = curveOf(APPROACH)
 const PENT_CURVE = curveOf(PENT)
@@ -221,4 +226,17 @@ export function rooftopShake(t: number, time: number, reduced: boolean, out: { p
   out.pitch = amp * Math.sin(time * 1.3) * Math.sin(time * 0.71)
   out.yaw = amp * Math.sin(time * 0.9 + 1.7) * Math.cos(time * 0.53)
   return out
+}
+
+
+const _lag = new THREE.Vector3()
+/** cam ← damp(cam, goal) at CAM_DAMP, held within `leash` metres of goal (towerFeel.ts). Allocates nothing. */
+export function followCamera(cam: THREE.Vector3, goal: THREE.Vector3, dt: number, leash = CAM_LEASH) {
+  cam.x = damp(cam.x, goal.x, CAM_DAMP, dt)
+  cam.y = damp(cam.y, goal.y, CAM_DAMP, dt)
+  cam.z = damp(cam.z, goal.z, CAM_DAMP, dt)
+  const lag = _lag.subVectors(cam, goal)
+  const d = lag.length()
+  if (d > leash) cam.copy(goal).addScaledVector(lag, leash / d)
+  return cam
 }

@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { useGLTF, useTexture } from '@react-three/drei'
 import * as THREE from 'three'
 import { readTokenColor } from './cityMaterials'
-import { CABIN_AT, FLOOR_Y, PENTHOUSE, RAIL_FROM } from './towerCamera'
+import { CABIN_AT, DECK_TOP, FLOOR_Y, PENT_FLOOR_TOP, PENTHOUSE, RAIL_FROM } from './towerCamera'
 import { towerState } from './towerTimeline'
 import { towerLive } from './towerLive'
 
@@ -136,12 +136,18 @@ function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
       platinum: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.34 }),
       chrome: new THREE.MeshStandardMaterial({ color: c('--chrome-100'), metalness: 1, roughness: 0.06 }),
       lobby: new THREE.MeshStandardMaterial({ color: c('--graphite'), emissive: c('--window-1'), emissiveIntensity: 1.25 }),
-      // honed (not polished) stone: a glossy deck mirrored the whole city into a shimmering noise at grazing angles
+      // the terrace's edges: honed stone
       deck: new THREE.MeshStandardMaterial({ color: c('--steel-500'), roughness: 0.5, metalness: 0.1, envMapIntensity: 0.6, map: tiles(23) }),
+      // its walking surface: polished dark stone slabs, a little see-through over a shallow dark cavity that holds
+      // the trio's mirror images (as the penthouse floor does). The sheen stays soft (roughness 0.32): a mirror
+      // finish turned the skyline into a shimmering noise at grazing angles. Dark, not black: the 7° sun lights a
+      // floor with a tenth of its power, and on black stone neither it nor the figures' long shadows read
+      deckTop: new THREE.MeshPhysicalMaterial({ color: c('--steel-500'), map: tiles(23), roughness: 0.32, metalness: 0, specularIntensity: 0.55, specularColor: c('--sun-key'), transparent: true, opacity: 0.9, envMapIntensity: 0.55 }),
+      pit: new THREE.MeshBasicMaterial({ color: c('--void'), side: THREE.BackSide }),
       stone: new THREE.MeshStandardMaterial({ color: c('--void-2'), roughness: 0.1, metalness: 0.3, envMapIntensity: 0.9 }),
       // the penthouse's polished black stone: a little see-through, over the MD's mirror image (Penthouse)
       // the low sun lies along it as a long warm sheen, not a blown-out disc: low specular, a soft coat
-      polished: new THREE.MeshPhysicalMaterial({ color: c('--void'), roughness: 0.62, metalness: 0, specularIntensity: 0.3, specularColor: c('--sun-key'), transparent: true, opacity: 0.8, envMapIntensity: 0.35 }),
+      polished: new THREE.MeshPhysicalMaterial({ color: c('--steel-800'), roughness: 0.62, metalness: 0, specularIntensity: 0.3, specularColor: c('--sun-key'), transparent: true, opacity: 0.8, envMapIntensity: 0.35 }),
       darkGlass: new THREE.MeshPhysicalMaterial({ color: c('--void-2'), roughness: 0.12, metalness: 0.3, clearcoat: 1, envMapIntensity: 0.8 }),
       cove: new THREE.MeshBasicMaterial({ color: c('--window-1').multiplyScalar(1.05), toneMapped: false }),
       chartScreen: new THREE.MeshBasicMaterial({ map: chartTexture(c('--window-2')), toneMapped: false, color: new THREE.Color(1.5, 1.5, 1.5) }),
@@ -165,7 +171,7 @@ function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
   }, [lowPower, rough, normal])
   // Glass and metal reflect the sky (a small cube of the sky dome, see TowerScene), not Vale's studio strips.
   useEffect(() => {
-    for (const m of [mats.exo, mats.glass, mats.roomPanel, mats.steel, mats.platinum, mats.chrome, mats.band, mats.deck, mats.railGlass, mats.room, mats.desk, mats.stone, mats.polished, mats.darkGlass, mats.cabin, mats.brushed]) {
+    for (const m of [mats.exo, mats.glass, mats.roomPanel, mats.steel, mats.platinum, mats.chrome, mats.band, mats.deck, mats.deckTop, mats.railGlass, mats.room, mats.desk, mats.stone, mats.polished, mats.darkGlass, mats.cabin, mats.brushed]) {
       m.envMap = envMap
       m.needsUpdate = true
     }
@@ -337,15 +343,29 @@ function Crown({ m }: { m: Mats }) {
   const half = CROWN.size / 2
   // BoxGeometry groups: +x, −x, +y, −y, +z (front, the engraving), −z
   const bandMats = useMemo(() => [m.band, m.band, m.band, m.band, bandFront, m.band], [m.band, bandFront])
+  const deckMats = useMemo(() => [m.deck, m.deck, m.deckTop, m.hidden, m.deck, m.deck], [m])
+  // railing posts every 1.8 m (none in front of the trio's own view: they stand between posts)
+  const railPosts = useMemo(() => {
+    const out: THREE.Matrix4[] = []
+    for (let x = -CROWN.size / 2 + 1.4; x < CROWN.size / 2 - 1; x += 1.8) {
+      out.push(new THREE.Matrix4().compose(new THREE.Vector3(x, CROWN.y0 + 0.56, 22.03), new THREE.Quaternion(), new THREE.Vector3(0.045, 1.08, 0.045)))
+    }
+    return out
+  }, [])
   return (
     <group>
       {/* the platinum blades and the top ring are in the tower model (Shell) */}
       <mesh position={[0, 595, half]} material={bandMats}><boxGeometry args={[40, 6, 0.3]} /></mesh>
-      {/* terrace: graphite deck, glass railing (no transmission) with a chrome handrail */}
-      {/* 2 cm proud of the volume below, whose roof is also at y0: coplanar faces z-fought into a speckle */}
-      <mesh position={[0, CROWN.y0 - 0.13, 0]} material={m.deck}><boxGeometry args={[CROWN.size, 0.3, CROWN.size]} /></mesh>
+      {/* terrace: polished dark stone (its top face; honed edges), 2 cm proud of the volume's roof line; under
+          it a 2.4 m dark cavity (the top volume has no roof face) holding the trio's mirror images */}
+      <mesh position={[0, CROWN.y0 - 0.13, 0]} material={deckMats} receiveShadow><boxGeometry args={[CROWN.size, 0.3, CROWN.size]} /></mesh>
+      <mesh position={[0, DECK_TOP - 1.25, 0]} material={m.pit}><boxGeometry args={[CROWN.size - 0.1, 2.4, CROWN.size - 0.1]} /></mesh>
+      {/* the glass railing, open to the view: extra-clear panes, slim brushed-steel posts, a chrome handrail and a
+          bright line along the glass's top edge (the low sun catching it) */}
       <mesh position={[0, CROWN.y0 + 0.55, 22]} material={m.railGlass}><planeGeometry args={[CROWN.size - 2, 1.1]} /></mesh>
       <mesh position={[0, CROWN.y0 + 1.1, 22]} rotation={[0, 0, Math.PI / 2]} material={m.chrome}><cylinderGeometry args={[0.03, 0.03, CROWN.size - 2, 12]} /></mesh>
+      <mesh position={[0, CROWN.y0 + 1.06, 22.01]} material={m.cove}><boxGeometry args={[CROWN.size - 2, 0.008, 0.012]} /></mesh>
+      <Instanced matrices={railPosts} material={m.brushed} />
     </group>
   )
 }
@@ -516,7 +536,7 @@ function Penthouse({ m }: { m: Mats }) {
   return (
     <group>
       {/* the slab is deep (577.8–580): its cavity holds the MD's mirror image, seen through the polished stone */}
-      <mesh position={[0, y - 0.005, zc]} rotation-x={-Math.PI / 2} material={m.polished}><planeGeometry args={[half * 2, gz + half]} /></mesh>
+      <mesh position={[0, PENT_FLOOR_TOP, zc]} rotation-x={-Math.PI / 2} material={m.polished} receiveShadow><planeGeometry args={[half * 2, gz + half]} /></mesh>
       <mesh position={[0, SLAB_BOTTOM + 0.15, zc]} material={m.stone}><boxGeometry args={[half * 2, 0.3, gz + half]} /></mesh>
       <mesh position={[0, SLAB_BOTTOM + fascia / 2, gz]} material={m.band}><boxGeometry args={[half * 2, fascia, 0.1]} /></mesh>
       <mesh position={[0, SLAB_BOTTOM + fascia / 2, -half]} material={m.band}><boxGeometry args={[half * 2, fascia, 0.1]} /></mesh>
@@ -586,6 +606,7 @@ export default function TowerModel({ envMap, lowPower }: { envMap: THREE.Texture
   )
   // +x, −x, +y, −y, +z (south: built in pieces around the room), −z
   const volumeMats = useMemo(() => [m.glass, m.glass, m.glass, m.hidden, m.hidden, m.glass], [m])
+  const topVolumeMats = useMemo(() => [m.glass, m.glass, m.hidden, m.hidden, m.hidden, m.glass], [m])
   return (
     <group>
       <mesh position={[0, LOBBY / 2, 0]} material={m.lobby}><boxGeometry args={[VOLUMES[0]!.size - 0.6, LOBBY, VOLUMES[0]!.size - 0.6]} /></mesh>
@@ -593,7 +614,7 @@ export default function TowerModel({ envMap, lowPower }: { envMap: THREE.Texture
         const y0 = Math.max(v.y0, LOBBY)
         return (
           <group key={v.y0}>
-            <mesh position={[0, (y0 + v.y1) / 2, 0]} material={volumeMats}><boxGeometry args={[v.size, v.y1 - y0, v.size]} /></mesh>
+            <mesh position={[0, (y0 + v.y1) / 2, 0]} material={v.y1 === CROWN.y0 ? topVolumeMats : volumeMats}><boxGeometry args={[v.size, v.y1 - y0, v.size]} /></mesh>
             <SouthFacade v={v} m={m} />
             <Room y={v.floor} face={v.size / 2} m={m} />
           </group>

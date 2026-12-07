@@ -21,8 +21,8 @@ const ALLOWED = [
   '000000',
 ];
 // Vantaris Tower (landing): sky, windows, cloth and ticket paper, declared in tokens.css only.
-// Golden hour (sky gradient, sun key, hemisphere ground): F2B07E, E89A6B, FFD6B0, 132238, 2A3B55.
-const TOWER = ['0B1220', '0E1A2E', '233A5C', '1A2740', 'C9B8C4', 'E89A6B', 'E6EDF5', 'C9D6E3', '2A2E35', 'DCE3EA', '1B2433', '22262D', 'EDEBE6', 'F2B07E', 'FFD6B0', '132238', '2A3B55'];
+// Golden hour (sky gradient FFB980 → E89A6B → C9B8C4 → 1E3B66, sun key, hemisphere ground), the masts' beacons.
+const TOWER = ['0B1220', '0E1A2E', '1E3B66', '1A2740', 'C9B8C4', 'E89A6B', 'E6EDF5', 'C9D6E3', '2A2E35', 'DCE3EA', '1B2433', '22262D', 'EDEBE6', 'FFB980', 'FFD6B0', '132238', '2A3B55', 'E0453A'];
 // Prism: edges and reflections only, and only declared in tokens.css.
 const PRISM = ['A8E6F0', 'C7BEFF', 'FFD8C7', 'D9F7E0'];
 const TOKENS = 'styles/tokens.css';

@@ -1,6 +1,7 @@
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import type { Floor } from './SplitFlap'
+import { damp, TOWER_T_DAMP } from './towerFeel'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -27,7 +28,8 @@ export type ActId = (typeof ACTS)[number]['id']
 export const CRASH_AT = 0.1
 
 export const towerState = {
-  t: 0,               // overall progress 0–1 (read every frame, never React state)
+  targetT: 0,         // the scroll's raw progress 0–1, written by ScrollTrigger (the finger's intent)
+  t: 0,               // what the scene shows: targetT, damped every frame (stepTower). Never React state.
   act: 'skyline' as ActId,
   crash: 0,           // 0 → 1: crash zoom 50 → 85 mm, driven in TIME (0.35 s), not by the scroll
 }
@@ -39,40 +41,47 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches // the crash zoom: instant
   const tl = gsap.timeline({ defaults: { ease: 'none' } })
   ACTS.forEach((a) => tl.addLabel(a.id, a.at))
-  tl.to(towerState, { t: 1, duration: 1 }, 0)
+  tl.to(towerState, { targetT: 1, duration: 1 }, 0)
 
   let crashed = false
+  let lastAct = towerState.act
   const st = ScrollTrigger.create({
     trigger: root,
     start: 'top top',
     end: 'bottom bottom',
     animation: tl,
     // No snap, ever: the scroll is continuous and every step moves the camera (no plateau holds it still).
-    // scrub: true, zero delay: t IS the (Lenis-smoothed) scroll position, to the pixel. A timed scrub on top of
-    // Lenis was a second smoothing layer, and the image trailed the finger.
+    // scrub: true: targetT is the (Lenis-smoothed) scroll position, to the pixel; stepTower eases t toward it.
     scrub: true,
-    onUpdate: () => {
-      const past = towerState.t >= CRASH_AT
-      if (past !== crashed) {
-        crashed = past
-        gsap.to(towerState, {
-          crash: past ? 1 : 0,
-          duration: reduced ? 0 : 0.35,
-          ease: past ? 'expo.in' : 'expo.out',
-          // 'auto', not true: true kills every tween of towerState, the scroll timeline's t included, and the
-          // tower froze while the page kept scrolling.
-          overwrite: 'auto',
-        })
-      }
-      let current: (typeof ACTS)[number] = ACTS[0]
-      for (const a of ACTS) if (towerState.t >= a.at - 0.001) current = a
-      if (current.id !== towerState.act) {
-        towerState.act = current.id
-        onAct(current.id, current.floor)
-      }
-    },
   })
+  /** Once per frame, on the page's one clock: t follows targetT (frame-rate independent), then whatever t
+   *  crosses (the crash zoom, the act) fires. `snap`: jump there (a deep link, a capture). */
+  const step = (dt: number, snap = false) => {
+    const goal = towerState.targetT
+    towerState.t = snap ? goal : damp(towerState.t, goal, TOWER_T_DAMP, Math.min(dt, 0.1))
+    if (Math.abs(towerState.t - goal) < 1e-6) towerState.t = goal
+    const past = towerState.t >= CRASH_AT
+    if (past !== crashed) {
+      crashed = past
+      gsap.to(towerState, {
+        crash: past ? 1 : 0,
+        duration: reduced ? 0 : 0.35,
+        ease: past ? 'expo.in' : 'expo.out',
+        // 'auto', not true: true kills every tween of towerState, the scroll timeline's t included, and the
+        // tower froze while the page kept scrolling.
+        overwrite: 'auto',
+      })
+    }
+    let current: (typeof ACTS)[number] = ACTS[0]
+    for (const a of ACTS) if (towerState.t >= a.at - 0.001) current = a
+    if (current.id !== lastAct) {
+      lastAct = current.id
+      towerState.act = current.id
+      onAct(current.id, current.floor)
+    }
+  }
   return {
+    step,
     /** Scroll position of a label, for navigation: lenis.scrollTo(scrollToAct('analyst')). */
     scrollToAct: (id: ActId) => st.labelToScroll(id),
     destroy() {
@@ -84,6 +93,7 @@ export function createTowerTimeline(root: HTMLElement, onAct: (act: ActId, floor
 
 /** The same state the scroll timeline would give at `t`, without a scroll (/dev/tower, captures). */
 export function setTowerStateAt(t: number) {
+  towerState.targetT = t
   towerState.t = t
   towerState.crash = t >= CRASH_AT ? 1 : 0
   let current: (typeof ACTS)[number] = ACTS[0]

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { FLOOR_Y, PENTHOUSE, ROOF_VALES } from './towerCamera'
+import { DECK_TOP, FLOOR_Y, PENT_FLOOR_TOP, PENTHOUSE, ROOF_VALES } from './towerCamera'
 import { VOLUMES } from './TowerModel'
 import { towerState } from './towerTimeline'
 import { readTokenColor } from './cityMaterials'
@@ -53,7 +53,7 @@ function footMaterial() {
 const FOOT_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
 
 function FootShadow({ at, size = [0.95, 0.62] }: { at: readonly [number, number, number]; size?: readonly [number, number] }) {
-  return <mesh geometry={FOOT_GEO} material={footMaterial()} position={[at[0], at[1] + 0.012, at[2] + 0.03]} scale={[size[0], 1, size[1]]} renderOrder={1} />
+  return <mesh geometry={FOOT_GEO} material={footMaterial()} position={[at[0], at[1] + 0.003, at[2] + 0.03]} scale={[size[0], 1, size[1]]} renderOrder={1} />
 }
 
 /**
@@ -69,7 +69,14 @@ export default function TowerVales({ reduced }: { reduced: boolean }) {
     const step = reduced ? 1 : dt / 0.6
     mdEyes.current = target > mdEyes.current ? Math.min(target, mdEyes.current + step) : Math.max(target, mdEyes.current - step * 2)
   })
-  const roof = FLOOR_Y.PH
+  // each figure stands on the top face of its floor (scripts/check-grounding.mjs: the soles are at y = 0)
+  const roof = DECK_TOP
+  const ph = PENT_FLOOR_TOP
+  const trio = [
+    { desk: 'analyst' as const, x: ROOF_VALES.xs[2] },
+    { desk: 'associate' as const, x: ROOF_VALES.xs[1] },
+    { desk: 'md' as const, x: ROOF_VALES.xs[0] },
+  ]
   const floors = [
     { desk: 'analyst' as const, y: FLOOR_Y['01'] },
     { desk: 'associate' as const, y: FLOOR_Y['02'] },
@@ -77,21 +84,24 @@ export default function TowerVales({ reduced }: { reduced: boolean }) {
   ]
   return (
     <group>
-      {/* seen from behind, +x is screen-left: Analyst left, MD right */}
-      <ValeFigure desk="analyst" position={[ROOF_VALES.xs[2], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
-      <ValeFigure desk="associate" position={[ROOF_VALES.xs[1], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
-      <ValeFigure desk="md" pose="rooftop" position={[ROOF_VALES.xs[0], roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
-      {ROOF_VALES.xs.map((x) => <FootShadow key={x} at={[x, roof, ROOF_VALES.z]} />)}
+      {/* seen from behind, +x is screen-left: Analyst left, MD right; each mirrored in the polished stone */}
+      {trio.map((v) => (
+        <group key={v.desk}>
+          <ValeFigure desk={v.desk} pose={v.desk === 'md' ? 'rooftop' : 'stand'} position={[v.x, roof, ROOF_VALES.z]} range={ROOF_RANGE} reduced={reduced} />
+          <ValeFigure desk={v.desk} pose={v.desk === 'md' ? 'rooftop' : 'stand'} position={[v.x, roof, ROOF_VALES.z]} scale={[1, -1, 1]} range={ROOF_RANGE} reduced={reduced} touchable={false} />
+          <FootShadow at={[v.x, roof, ROOF_VALES.z]} />
+        </group>
+      ))}
       {floors.map((f) => (
         <group key={f.desk}>
           <ValeFigure desk={f.desk} position={[2, f.y, faceAt(f.y) - 2]} rotation={[0, -0.12, 0]} reduced={reduced} />
           <FootShadow at={[2, f.y, faceAt(f.y) - 2]} />
         </group>
       ))}
-      <ValeFigure desk="md" pose="penthouse" position={[...PENTHOUSE.md]} rotation={[0, Math.PI, 0]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} />
+      <ValeFigure desk="md" pose="penthouse" position={[PENTHOUSE.md[0], ph, PENTHOUSE.md[2]]} rotation={[0, Math.PI, 0]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} />
       {/* his reflection in the polished floor: the same figure mirrored under it (the slab is hollow, 2.2 m) */}
-      <ValeFigure desk="md" pose="penthouse" position={[...PENTHOUSE.md]} rotation={[0, Math.PI, 0]} scale={[1, -1, 1]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} touchable={false} />
-      <FootShadow at={[PENTHOUSE.md[0], PENTHOUSE.y, PENTHOUSE.md[2]]} size={[0.85, 0.55]} />
+      <ValeFigure desk="md" pose="penthouse" position={[PENTHOUSE.md[0], ph, PENTHOUSE.md[2]]} rotation={[0, Math.PI, 0]} scale={[1, -1, 1]} eyes={mdEyes} range={PENT_RANGE} reduced={reduced} touchable={false} />
+      <FootShadow at={[PENTHOUSE.md[0], ph, PENTHOUSE.md[2]]} size={[0.85, 0.55]} />
     </group>
   )
 }

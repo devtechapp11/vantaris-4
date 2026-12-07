@@ -24,6 +24,7 @@
     "build:qa": "QA_BASE=/ vite build --mode demo --outDir dist-qa",
     "shots": "node scripts/shots.mjs",
     "check:camera": "node scripts/check-camera.mjs",
+    "check:grounding": "node scripts/check-grounding.mjs",
     "check:trackpad": "node scripts/check-trackpad.mjs"
   },
   "dependencies": {

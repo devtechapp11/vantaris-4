@@ -10,6 +10,7 @@ import { useApp } from '../app/AppContext'
 import { usePrefs } from '../app/prefs'
 import { useMeta } from '../app/useMeta'
 import { usePlans } from '../app/usePlans'
+import { savePlanIntent } from '../app/planIntent'
 import { money } from '../lib/format'
 import { BRAND } from '../lib/config'
 import { fieldBus } from '../fx/field/fieldBus'
@@ -20,6 +21,7 @@ import FirstDealCard, { PENDING_KEY } from '../onboarding/FirstDealCard'
 import { FIRST_DEAL_TICKET } from '../onboarding/firstDeal'
 import { saveState } from '../onboarding/machine'
 import { ACTS, CRASH_AT, createTowerTimeline, towerState, type ActId } from './towerTimeline'
+import { LENIS_LERP } from './towerFeel'
 import { SplitFlap, type Floor } from './SplitFlap'
 import { towerFrame, towerLive } from './towerLive'
 import { rememberedSound, rememberSound, towerSound } from './towerSound'
@@ -98,7 +100,7 @@ function useNoGlass() {
 }
 
 /**
- * The landing: « Vantaris Tower, NYC skyline ». A fixed 3D scene driven by one scroll timeline (1200 vh),
+ * The landing: « Vantaris Tower, NYC skyline ». A fixed 3D scene driven by one scroll timeline (1500 vh),
  * seven acts of real DOM text over it, the permanent HUD (nav pill, caption, scroll prompt, split-flap,
  * sound pill). Reduced motion, no WebGL2 or a device that can't keep up: the same text over still posters.
  */
@@ -166,23 +168,24 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
     const el = root.current
     if (!el) return undefined
     // Zero friction: the wheel always drives the tower. No element captures it (the cards and the plans don't
-    // scroll on their own: their content follows the page, see SCROLLERS). The only smoothing in the whole chain:
-    // lerp 0.18, quick enough that a trackpad (which brings its own momentum) answers 1:1; wheelMultiplier 0.75
-    // keeps a macOS flick from overshooting a floor.
-    const lenis = new Lenis({ autoRaf: false, lerp: 0.18, wheelMultiplier: 0.75, gestureOrientation: 'vertical', smoothWheel: true, allowNestedScroll: false })
+    // scroll on their own: their content follows the page, see SCROLLERS). A soft, velvet chain (towerCamera.ts):
+    // Lenis (lerp 0.095; wheelMultiplier 0.48, so a macOS flick glides instead of jumping a floor) → the scroll's
+    // raw progress (targetT) → t, damped every frame → the camera, damped and leashed to its path.
+    const lenis = new Lenis({ autoRaf: false, lerp: LENIS_LERP, wheelMultiplier: 0.48, touchMultiplier: 1, gestureOrientation: 'vertical', smoothWheel: true, allowNestedScroll: false })
     lenis.on('scroll', ScrollTrigger.update)
     // One clock, in this order: the smoothed scroll, the timeline (synchronously, from Lenis's scroll event),
-    // then the scene's frame. Never two requestAnimationFrame loops racing each other.
-    const tick = (time: number) => {
+    // t's damp, then the scene's frame. Never two requestAnimationFrame loops racing each other.
+    const tick = (time: number, deltaMs: number) => {
       lenis.raf(time * 1000)
+      tl.step(deltaMs / 1000)
       towerFrame.render?.(time)
     }
-    gsap.ticker.add(tick)
-    gsap.ticker.lagSmoothing(0)
     const tl = createTowerTimeline(el, (id) => {
       setAct(id)
       if (id === 'analyst' || id === 'associate' || id === 'vp' || id === 'penthouse') towerSound.ding()
     })
+    gsap.ticker.add(tick)
+    gsap.ticker.lagSmoothing(0)
     ctl.current = { lenis, scrollToAct: tl.scrollToAct }
     if (jump != null) {
       // On a label, its exact scroll position (plus a hair, so that act's own DOM is the one on screen).
@@ -190,6 +193,7 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
       const y = label ? tl.scrollToAct(label.id) + 4 : el.offsetTop + jump * (el.offsetHeight - innerHeight)
       lenis.scrollTo(y, { immediate: true, force: true })
       ScrollTrigger.update()
+      tl.step(0, true)
     }
     return () => {
       tl.destroy()
@@ -198,6 +202,7 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
       lenis.destroy()
       ctl.current = null
       towerState.t = 0
+      towerState.targetT = 0
       towerState.act = 'skyline'
     }
   }, [jump])
@@ -257,8 +262,9 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
   }, [])
 
   return (
-    // 1200 vh: a long, linear track (ease 'none'), every millimetre of trackpad advances the climb the same amount
-    <div ref={root} className="tw tw--live" style={{ height: '1200vh' }}>
+    // 1500 vh (1250 on phones, tower.css): a long, linear track (ease 'none'), every millimetre of trackpad
+    // advances the climb the same amount
+    <div ref={root} className="tw tw--live tw-track">
       <TowerGlassFilter />
       <a href="#tw-plans" className="tw-skip" onClick={(e) => { e.preventDefault(); go('penthouse'); document.getElementById('tw-plans-title')?.focus() }}>Skip to plans</a>
       <Suspense fallback={null}>
@@ -689,45 +695,73 @@ function FloorThree({ on }: { on: boolean }) {
 }
 
 type PlanRow = { id: string; tier: string; interval: string; amount: number; currency: string }
-type TierRow = { id: string; name: string; features?: string[] | null }
+type TierRow = { id: string; name: string; tutor_daily_limit?: number | null }
+type Cycle = 'monthly' | 'yearly'
 const CTA: Record<string, string> = { core: 'START CORE', pro: 'UPGRADE TO PRO', elite: 'GO ELITE' }
-
+/** Three short lines per plan, no repeats (the full comparison lives on /plans). The coach's cap is the tier's own. */
+const PERKS: Record<string, (t: TierRow) => string[]> = {
+  core: () => ['Unlimited daily deals', 'Analyst & Associate desks', 'Full step-by-step debriefs'],
+  pro: (t) => ['Everything in Core', `Vale AI coach (${t.tutor_daily_limit ?? 40} msg/day)`, 'VP desks: M&A & restructuring'],
+  elite: (t) => ['Everything in Pro', `Vale AI coach (${t.tutor_daily_limit ?? 300} msg/day)`, 'MD desk & Elite member card'],
+}
 function Plans() {
   const navigate = useNavigate()
   const { session } = useApp() as unknown as { session: unknown }
   const { data } = usePlans() as { data: { tiers: TierRow[]; plans: PlanRow[] } | null }
+  const [cycle, setCycle] = useState<Cycle>('monthly')
   const tiers = (data?.tiers ?? []).filter((t) => t.id in CTA)
   if (!data) return <div className="tw-plans tw-plans--loading" aria-busy="true" />
+  // the annual saving, as a whole percentage every tier at least reaches (4,990 for 12 × 499: 16 %)
+  const savings = tiers.flatMap((t) => {
+    const m = data.plans.find((p) => p.tier === t.id && p.interval === 'monthly')
+    const y = data.plans.find((p) => p.tier === t.id && p.interval === 'yearly')
+    return m && y && m.amount > 0 ? [Math.floor(((12 * m.amount - y.amount) / (12 * m.amount)) * 100)] : []
+  })
+  const save = savings.length ? Math.min(...savings) : 0
+  const choose = (tier: string) => {
+    savePlanIntent(tier, cycle) // /plans opens on this tier and this cycle, after the sign-up too
+    if (session) navigate('/plans', { state: { highlight: tier, cycle } })
+    else navigate(`/start?plan=${tier}&cycle=${cycle === 'yearly' ? 'annual' : 'monthly'}`)
+  }
   return (
-    <div className="tw-plans">
-      {tiers.map((t) => {
-        const m = data.plans.find((p) => p.tier === t.id && p.interval === 'monthly')
-        const y = data.plans.find((p) => p.tier === t.id && p.interval === 'yearly')
-        if (!m) return null
-        const save = y ? Math.floor(((12 * m.amount - y.amount) / (12 * m.amount)) * 100) : 0
-        const pro = t.id === 'pro'
-        return (
-          <article key={t.id} className={`tw-plan glass ${pro ? 'tw-plan--pro' : ''}`} aria-labelledby={`tw-plan-${t.id}`}>
-            {pro && <span className="tw-plan-badge">RECOMMENDED</span>}
-            <h3 id={`tw-plan-${t.id}`} className="tw-plan-name">{t.name.toUpperCase()}</h3>
-            <p className="tw-plan-price"><span>{money(m.amount, m.currency)}</span> / mo</p>
-            {y && <p className="tw-plan-annual">Annual: {money(y.amount, y.currency)}{save > 0 ? ` (save ${save}%)` : ''}</p>}
-            {Boolean(t.features?.length) && (
+    <>
+      <div className="tw-cycle glass" role="radiogroup" aria-label="Billing cycle" data-cycle={cycle}>
+        <span className="tw-cycle-thumb" aria-hidden="true" />
+        {(['monthly', 'yearly'] as const).map((c) => (
+          <button key={c} type="button" role="radio" aria-checked={cycle === c} className="tw-cycle-opt" onClick={() => setCycle(c)}>
+            {c === 'monthly' ? 'MONTHLY' : 'ANNUAL'}
+            {c === 'yearly' && save > 0 && <span className="tw-cycle-save">SAVE {save}%</span>}
+          </button>
+        ))}
+      </div>
+      <div className="tw-plans">
+        {tiers.map((t) => {
+          const plan = data.plans.find((p) => p.tier === t.id && p.interval === cycle) ?? data.plans.find((p) => p.tier === t.id && p.interval === 'monthly')
+          if (!plan) return null
+          const yearly = plan.interval === 'yearly'
+          const pro = t.id === 'pro'
+          return (
+            <article key={t.id} className={`tw-plan glass ${pro ? 'tw-plan--pro' : ''}`} aria-labelledby={`tw-plan-${t.id}`}>
+              <div className="tw-plan-head">
+                <h3 id={`tw-plan-${t.id}`} className="tw-plan-name">{t.name.toUpperCase()}</h3>
+                {pro && <span className="tw-plan-badge">RECOMMENDED</span>}
+              </div>
+              {/* keyed by the cycle: the figure is replaced, with a short roll, on each switch */}
+              <p className="tw-plan-price" key={plan.id} aria-live="polite">
+                <span>{money(plan.amount, plan.currency)}</span> {yearly ? '/ yr' : '/ mo'}
+              </p>
+              <p className="tw-plan-billed">{yearly ? `${money(Math.round(plan.amount / 1200) * 100, plan.currency)} / mo billed annually` : 'Billed monthly'}</p>
               <ul className="tw-plan-perks">
-                {t.features!.map((f) => <li key={f}><CheckIcon size={14} /> {f}</li>)}
+                {(PERKS[t.id]?.(t) ?? []).map((f) => <li key={f}><CheckIcon size={14} /> {f}</li>)}
               </ul>
-            )}
-            <button
-              type="button"
-              className={`btn ${pro ? 'btn--primary' : 'btn--ghost'} btn--md tw-btn`}
-              onClick={() => navigate(session ? '/plans' : `/start?plan=${t.id}`)}
-            >
-              {CTA[t.id]}
-            </button>
-          </article>
-        )
-      })}
-    </div>
+              <button type="button" className={`btn ${pro ? 'btn--primary' : 'btn--ghost'} btn--md tw-btn`} onClick={() => choose(t.id)}>
+                {CTA[t.id]}
+              </button>
+            </article>
+          )
+        })}
+      </div>
+    </>
   )
 }
 
@@ -756,7 +790,7 @@ function Penthouse({ nav, played }: { nav: Nav; played: Played }) {
       <h2 id="tw-plans-title" className="tw-ph-title" style={rankStyle('md')} tabIndex={-1}>START FREE. UPGRADE WHEN YOU&apos;RE WINNING.</h2>
       <Plans />
       <p className="tw-ph-free">
-        <Link to="/start" className="tw-link">Start free</Link>. Prices in Indian rupees, payments by Razorpay. See the <Link className="tw-link" to="/subscription-terms">subscription terms</Link>.
+        <Link to="/start" className="tw-link">Start free</Link>. Cancel anytime. Payments by Razorpay, in rupees. <Link className="tw-link" to="/subscription-terms">Terms</Link>
       </p>
       <Ticket played={played} nav={nav} />
       <footer className="tw-foot">

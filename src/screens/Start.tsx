@@ -5,6 +5,7 @@ import { Check, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../app/AppContext';
 import { useMeta } from '../app/useMeta';
+import { readPlanIntent, savePlanIntent } from '../app/planIntent';
 import { usePrefs } from '../app/prefs';
 import { timeZone } from '../lib/format';
 import { sfx } from '../lib/sfx/engine';
@@ -50,6 +51,11 @@ const DIFFICULTY: Record<Profile, number> = { school: 1, curious: 1, university:
 export default function Start() {
   (useMeta as (o: { title: string }) => void)({ title: 'Your first deal' });
   const navigate = useNavigate();
+  // the plan picked on the landing (?plan=&cycle=): kept for the session, /plans opens on it after sign-up
+  useEffect(() => {
+    const intent = readPlanIntent() as { tier: string; cycle: string } | null;
+    if (intent) savePlanIntent(intent.tier, intent.cycle);
+  }, []);
   const { me, refreshMe, showToast } = useApp() as unknown as {
     me: { profile: { points: number; onboarded: boolean } } | null;
     refreshMe: () => Promise<unknown>;

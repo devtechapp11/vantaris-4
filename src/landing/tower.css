@@ -8,6 +8,9 @@
   font-stretch: 100%;
   font-weight: 400;
 }
+/* the scroll track of the live landing: long and linear, every step of a trackpad moves the climb the same amount */
+.tw-track { height: 1500vh; }
+@media (max-width: 600px) { .tw-track { height: 1250vh; } }
 .tw-canvas { position: fixed; inset: 0; z-index: 0; }
 /* the vignette, in CSS rather than a post-processing pass */
 .tw-canvas::after {
@@ -31,7 +34,7 @@
 
 /* Mono data: labels in Plex Medium, figures in Plex SemiBold. */
 .tw-caption, .tw-prompt, .tw-floors button, .tw-sound, .tw-nav-links button, .tw-nav-floor, .tw-kicker, .tw-floor-sub, .tw-tag,
-.tw-module-name, .tw-bubble, .tw-board, .tw-plan-badge, .tw-plan-annual, .tw-closed, .tw-vault figcaption {
+.tw-module-name, .tw-bubble, .tw-board, .tw-plan-badge, .tw-closed, .tw-vault figcaption {
   font-family: var(--font-data);
   font-weight: 500;
   font-size: 12px;
@@ -220,22 +223,41 @@
 .tw-ph-title { margin: 0 0 20px; font-size: clamp(40px, 3.6vw, 64px); line-height: 0.95; text-transform: uppercase; }
 .tw-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .tw-plans--loading { min-height: 280px; }
-.tw-plan { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 16px; }
+.tw-plan { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 18px; border-radius: 16px; }
 .tw-plan--pro::before {
   content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; background: var(--prism-edge);
   -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
 }
-.tw-plan-badge { align-self: flex-start; padding: 4px 8px; border-radius: 999px; background: var(--window-1); color: var(--void); font-size: 11px; font-weight: 600; }
+.tw-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.tw-plan-badge { padding: 4px 8px; border-radius: 999px; background: var(--window-1); color: var(--void); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; }
 .tw-plan-name { margin: 0; font-size: 18px; font-stretch: 112%; font-weight: 700; letter-spacing: 0.02em; }
-.tw-plan-price { margin: 0; text-align: right; color: var(--window-2); font-family: var(--font-data); font-size: 13px; }
-.tw-plan-price span { font: 600 28px var(--font-data); color: var(--window-1); }
-.tw-plan-annual { margin: 0; text-align: right; color: var(--window-2); text-transform: none; letter-spacing: 0; }
-.tw-plan-perks { display: grid; gap: 6px; margin: 4px 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.4; color: var(--window-2); }
+.tw-plan-price { margin: 2px 0 0; color: var(--window-2); font-family: var(--font-data); font-size: 13px; animation: tw-figure 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.tw-plan-price span { font: 600 30px var(--font-data); color: var(--window-1); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.tw-plan-billed { margin: 0; min-height: 1.4em; color: var(--window-2); font-family: var(--font-data); font-size: 11px; letter-spacing: 0.02em; }
+@keyframes tw-figure { from { opacity: 0; transform: translateY(6px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+.tw-plan-perks { display: grid; gap: 6px; margin: 6px 0 4px; padding: 0; list-style: none; font-size: 14px; line-height: 1.35; color: var(--window-2); }
 .tw-plan-perks li { display: flex; gap: 8px; align-items: flex-start; }
 .tw-plan-perks svg { flex: none; margin-top: 3px; color: var(--window-1); }
 .tw-plan .tw-btn { margin-top: auto; }
-.tw-ph-free { margin: 14px 0; font-size: 14px; color: var(--window-2); }
+/* MONTHLY / ANNUAL: a smoked-glass pill, the thumb glides under the chosen side */
+.tw-cycle { position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; margin: 0 0 14px; padding: 4px; border-radius: 999px; }
+.tw-cycle-thumb {
+  position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 999px; background: var(--window-1);
+  transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tw-cycle[data-cycle='yearly'] .tw-cycle-thumb { transform: translateX(100%); }
+.tw-cycle-opt {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 18px;
+  border: 0; border-radius: 999px; background: none; color: var(--window-2); font: 600 12px var(--font-data); letter-spacing: 0.12em; cursor: pointer; white-space: nowrap;
+  transition: color 200ms ease;
+}
+.tw-cycle-opt[aria-checked='true'] { color: var(--void); }
+.tw-cycle-opt:focus-visible { outline: 2px solid var(--window-1); outline-offset: 2px; }
+.tw-cycle-save { white-space: nowrap; padding: 2px 6px; border-radius: 999px; border: 1px solid currentColor; font-size: 10px; letter-spacing: 0.06em; opacity: 0.85; }
+@media (max-width: 420px) { .tw-cycle-opt { padding: 0 10px; gap: 6px; letter-spacing: 0.08em; } }
+@media (prefers-reduced-motion: reduce) { .tw-plan-price { animation: none; } .tw-cycle-thumb { transition: none; } }
+.tw-ph-free { margin: 12px 0; font-size: 12px; color: var(--window-2); }
 /* the offer sits on the brightest sky of the climb (the sun is behind it): a soft dusk scrim, and a shadow under
    the chrome title (drop-shadow, not text-shadow, which would bleed through gradient-clipped letters) */
 .tw-ph { background: radial-gradient(120% 90% at 55% 35%, color-mix(in oklab, var(--void-2) 52%, transparent) 0%, color-mix(in oklab, var(--void-2) 30%, transparent) 55%, transparent 100%); border-radius: 24px; }

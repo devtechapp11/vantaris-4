@@ -39,6 +39,56 @@ const CLOTH: Record<Desk, { shirt: string; jacket: string; trousers: string }> =
   md: { shirt: '--fabric-oxford', jacket: '--fabric-md', trousers: '--fabric-md' },
 }
 
+/**
+ * Cloth, by weave. A fine textile relief in world space (no UVs needed): a twill for wool and fleece, a basket
+ * weave for Oxford cotton, a satin rib for the silk tie, faded out by its own screen footprint (fwidth), so it
+ * reads up close and averages into the roughness at a distance, as a mipmapped normal map would: never a moiré.
+ */
+type Weave = 'wool' | 'oxford' | 'silk' | 'fleece'
+const WEAVE: Record<Weave, { period: number; depth: number; mottle: number }> = {
+  wool: { period: 0.0042, depth: 0.32, mottle: 0.04 },
+  fleece: { period: 0.006, depth: 0.45, mottle: 0.07 },
+  oxford: { period: 0.0032, depth: 0.22, mottle: 0.02 },
+  silk: { period: 0.0026, depth: 0.12, mottle: 0.0 },
+}
+function weave(mat: THREE.MeshPhysicalMaterial, kind: Weave) {
+  const w = WEAVE[kind]
+  const pattern = kind === 'oxford'
+    ? 'sin(6.2832 * p.x / P) * sin(6.2832 * p.y / P) + 0.6 * sin(6.2832 * p.z / P) * sin(6.2832 * p.y / P)'
+    : kind === 'silk' ? 'sin(6.2832 * (p.y * 2.0 + p.x) / P)' : 'sin(6.2832 * (p.x + p.y) / P) + 0.7 * sin(6.2832 * (p.z - p.y) / P)'
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWeaveP;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWeaveP = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vWeaveP;
+float weaveH(vec3 p) { const float P = ${w.period.toFixed(5)}; return ${pattern}; }
+// a soft, low-frequency mottle (yarn dyed unevenly over a few centimetres), smooth: no cells, no seams
+float weaveN(vec3 p) { return 0.5 + 0.25 * sin(p.x * 41.0 + sin(p.y * 23.0)) + 0.25 * sin(p.z * 37.0 + p.y * 19.0); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb *= 1.0 + ${w.mottle.toFixed(3)} * (weaveN(vWeaveP) - 0.5);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+{
+  // three's derivative bump (perturbNormalArb), in view space; the relief is gone before a period shrinks to
+  // 2.5 px (below Nyquist it would shimmer)
+  float fw = length(fwidth(vWeaveP));
+  float k = ${w.depth.toFixed(3)} * (1.0 - smoothstep(${(w.period * 0.15).toFixed(5)}, ${(w.period * 0.4).toFixed(5)}, fw));
+  if (k > 0.001) {
+    vec3 sp = -vViewPosition;
+    vec3 sx = dFdx(sp), sy = dFdy(sp);
+    float h = weaveH(vWeaveP) * ${(w.period * 0.08).toFixed(6)} * k;
+    vec2 dh = vec2(dFdx(h), dFdy(h));
+    vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+    float det = dot(sx, r1) * faceDirection;
+    normal = normalize(abs(det) * normal - sign(det) * (dh.x * r1 + dh.y * r2));
+  }
+}`)
+  }
+  mat.customProgramCacheKey = () => `weave|${kind}`
+  return mat
+}
+
 let shared: Map<string, THREE.Material> | null = null
 /** Shared materials, by name; the chrome is the liquid mirror the HDRI environment lights. */
 function material(name: string) {
@@ -52,17 +102,49 @@ function material(name: string) {
     else if (name === 'screen') p = new THREE.MeshPhysicalMaterial({ color: c('--void'), emissive: c('--sky-2'), emissiveIntensity: 2.2, roughness: 0.12, clearcoat: 1 })
     else if (name === 'dark') p = new THREE.MeshPhysicalMaterial({ color: c('--void-2'), roughness: 0.42, metalness: 0.25 })
     else if (name === 'light') p = new THREE.MeshPhysicalMaterial({ color: c('--window-1'), roughness: 0.5 })
-    // cloth: name is "cloth:<token>"; a soft sheen keeps dark fabrics from reading as flat black
-    else p = new THREE.MeshPhysicalMaterial({ color: c(name.slice(6)), roughness: 0.78, sheen: 0.7, sheenRoughness: 0.55, sheenColor: c('--steel-300') })
+    else {
+      // cloth: "cloth:<weave>:<token>". Each fabric its own roughness and sheen: matte worsted wool, a crisper
+      // Oxford cotton, a low-lustre silk tie, a fuzzy polar fleece (a sheen keeps dark cloth from reading flat black)
+      const [, kind, token] = name.split(':') as [string, Weave, string]
+      const look = {
+        wool: { roughness: 0.86, sheen: 0.75, sheenRoughness: 0.6 },
+        fleece: { roughness: 0.95, sheen: 0.95, sheenRoughness: 0.85 },
+        oxford: { roughness: 0.68, sheen: 0.35, sheenRoughness: 0.45 },
+        silk: { roughness: 0.34, sheen: 1, sheenRoughness: 0.28 },
+      }[kind]
+      p = weave(new THREE.MeshPhysicalMaterial({ color: c(token), ...look, sheenColor: c('--steel-300') }), kind)
+    }
     m = applyMidas(p)
     shared.set(name, m)
   }
   return m
 }
 
-/** The pebble head on the neck: the app's unit pebble (2 × 2.26 units), scaled to a 32 cm wide head. It turns
- *  about the top of the neck (1.66 m in the GLB), where its tip sinks in. */
-const HEAD = { y: 1.767, z: 0.012, scale: 0.16, pivot: 1.64 }
+/** The pebble head on the neck: the app's own unit pebble (y −1.36 … 0.90, 2 units wide), unchanged, at an
+ *  editorial scale: 24.1 cm tall on a 1.81 m figure, 7.5 heads (its chin at 1.565 m, just above the collar, its
+ *  crown at 1.806 m). It turns about the top of the neck, where its tip sinks in. */
+const HEAD = { y: 1.71, z: 0.012, scale: 0.1065, pivot: 1.62 }
+/** Feet apart (half the stance, m), per desk: the soles' centres in the GLB (scripts/build-3d-assets.py). */
+const STANCE: Record<Desk, number> = { analyst: 0.105, associate: 0.112, vp: 0.13, md: 0.125 }
+
+/** Ambient occlusion under one shoe: a small, dense oval that welds the sole to the floor. */
+let aoMat: THREE.MeshBasicMaterial | null = null
+function shoeAo() {
+  if (aoMat) return aoMat
+  const n = 64
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = n
+  const g = cv.getContext('2d')!
+  const grad = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2)
+  grad.addColorStop(0, 'rgba(255,255,255,1)')
+  grad.addColorStop(0.55, 'rgba(255,255,255,0.7)')
+  grad.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = grad
+  g.fillRect(0, 0, n, n)
+  aoMat = new THREE.MeshBasicMaterial({ color: readTokenColor('--void'), alphaMap: new THREE.CanvasTexture(cv), transparent: true, opacity: 0.78, depthWrite: false })
+  return aoMat
+}
+const AO_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
 let headGeometry: THREE.BufferGeometry | null = null
 const head = () => (headGeometry ??= makeValeBody('low'))
 
@@ -118,13 +200,16 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
   }, [])
   useEffect(() => () => headMat.dispose(), [headMat])
   const pick = (name: string): THREE.Material => {
-    if (name === 'shirt') return material(`cloth:${cloth.shirt}`)
-    if (name === 'jacket') return material(`cloth:${cloth.jacket}`)
-    if (name === 'vest') return material(`cloth:${desk === 'md' ? '--fabric-md' : cloth.jacket}`)
-    if (name === 'trousers') return material(`cloth:${cloth.trousers}`)
-    if (name === 'tie') return material('cloth:--void-2')
+    if (name === 'shirt') return material(`cloth:oxford:${cloth.shirt}`)
+    if (name === 'jacket') return material(`cloth:${desk === 'analyst' ? 'fleece' : desk === 'associate' ? 'oxford' : 'wool'}:${cloth.jacket}`)
+    if (name === 'vest') return material(`cloth:wool:${desk === 'md' ? '--fabric-md' : cloth.jacket}`)
+    if (name === 'trousers') return material(`cloth:wool:${cloth.trousers}`)
+    if (name === 'tie') return material('cloth:silk:--void-2')
     return material(name)
   }
+  // the sun's shadow (rooftop and penthouse) comes from the real figure only, never its mirror image
+  const shadow = touchable
+  const stance = STANCE[desk] + (pose === 'penthouse' ? 0.03 : 0)
   const root = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
   const neck = useRef<THREE.Group>(null)
@@ -210,12 +295,16 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
     <group ref={root} {...group}>
       <group ref={body}>
         {parts.map((p, i) => (
-          <mesh key={i} geometry={p.geometry} material={pick(p.name)} matrix={p.matrix} matrixAutoUpdate={false} />
+          <mesh key={i} geometry={p.geometry} material={pick(p.name)} matrix={p.matrix} matrixAutoUpdate={false} castShadow={shadow} />
         ))}
         <group ref={neck} position={[0, HEAD.pivot, 0]}>
-          <mesh geometry={head()} material={headMat} position={[0, HEAD.y - HEAD.pivot, HEAD.z]} scale={HEAD.scale} />
+          <mesh geometry={head()} material={headMat} position={[0, HEAD.y - HEAD.pivot, HEAD.z]} scale={HEAD.scale} castShadow={shadow} />
         </group>
       </group>
+      {/* occlusion under each shoe (the sole's footprint, a touch larger), welded to the floor */}
+      {shadow && [-1, 1].map((sx) => (
+        <mesh key={sx} geometry={AO_GEO} material={shoeAo()} position={[sx * stance * 1.02, 0.004, 0.065]} scale={[0.13, 1, 0.34]} renderOrder={2} />
+      ))}
     </group>
   )
 }

@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { openCheckout } from '../lib/razorpay';
 import { useApp } from '../app/AppContext';
 import { usePlans } from '../app/usePlans';
+import { readPlanIntent } from '../app/planIntent';
 import { haptic } from '../app/prefs';
 import { Item, NavBar, Page, Sheet } from '../components/chrome';
 import { Skeleton, TIER_LABEL, Spinner } from '../components/bits';
@@ -41,11 +42,13 @@ export default function Plans() {
   const location = useLocation();
   const { me, refreshMe, showToast } = useApp();
   const { data, error } = usePlans();
-  const [cycle, setCycle] = useState('monthly');
+  // the landing's choice (tier and cycle), handed over in the navigation state or kept through the sign-up
+  const [intent] = useState(() => readPlanIntent());
+  const [cycle, setCycle] = useState(location.state?.cycle ?? intent?.cycle ?? 'monthly');
   const [stage, setStage] = useState(null); // { planId, step: 'starting' | 'paying' | 'confirming' }
   const [demoCheckout, setDemoCheckout] = useState(null);
   const [success, setSuccess] = useState(null);
-  const highlight = location.state?.highlight ?? 'pro';
+  const highlight = location.state?.highlight ?? intent?.tier ?? 'pro';
   const current = me?.tier?.id ?? 'free';
   const hasPlan = current !== 'free';
 

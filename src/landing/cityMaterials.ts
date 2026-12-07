@@ -177,6 +177,19 @@ void main() {
     float cover = smoothstep(0.55, 0.8, n) * smoothstep(0.015, 0.09, d.y) * (1.0 - smoothstep(0.3, 0.62, d.y));
     vec3 lit = mix(mix(uHaze, uGlow, 0.5) * 1.05, mix(uGlow, uGold, 0.55) * 1.45, pow(toSun, 2.5));
     col = mix(col, lit, cover * 0.5);
+    // a lower deck of broken altocumulus, lit from below by the sun under the horizon: copper to peach
+    // undersides (--sunset-warm → --sunset-gold), lilac and dusk-blue tops. One extra sample toward the sun
+    // gives each cloud its light side and its shaded side (a cheap volumetric look).
+    vec2 uv2 = d.xz / (d.y + 0.05) * 0.8 + vec2(5.7, -3.1);
+    float c1 = fbm(uv2 * 1.25);
+    float dens = smoothstep(0.5, 0.74, c1) * smoothstep(0.008, 0.045, d.y) * (1.0 - smoothstep(0.16, 0.36, d.y));
+    if (dens > 0.0) {
+      float c2 = fbm((uv2 + normalize(s.xz) * 0.12) * 1.25);
+      float lightSide = clamp(0.5 + (c1 - c2) * 4.0, 0.0, 1.0);
+      vec3 under = mix(uWarm, uGold, pow(toSun, 1.2)) * mix(0.85, 1.4, lightSide);
+      vec3 shaded = mix(uHaze, uHigh * 1.6, 0.45);
+      col = mix(col, mix(shaded, under, mix(0.35, 1.0, lightSide)), dens * 0.62);
+    }
   }
   // the sun: a small bright disc (the bloom pass gives it its glare) and a tight halo
   col += uSunKey * (smoothstep(0.99988, 0.99994, toSun) * 9.0 + pow(toSun, 900.0) * 1.1);
@@ -344,6 +357,15 @@ void main() {
     float F0 = kind == 1.0 ? 0.06 : (kind == 2.0 ? 0.16 : 0.22);
     float fres = F0 + (1.0 - F0) * pow(1.0 - ndv, 5.0);
     vec3 glassRefl = refl * fres + uSunKey * sunSpec * 0.6;
+    // Near, each pane sits a hair off true (±0.4°, as real curtain-wall glass does): the low sun's glint and the
+    // sky break into a mosaic, pane by pane, and no two panes are quite as flat (±8 % reflectance)
+    vec3 Tu = vec3(0.0, 1.0, 0.0);
+    vec3 Tv = normalize(cross(Tu, N));
+    vec3 Np = normalize(N + Tu * (hash13(key + 21.0) - 0.5) * 0.01396 + Tv * (hash13(key + 23.0) - 0.5) * 0.01396);
+    vec3 Rp = reflect(-V, Np);
+    float rlp = max(dot(Rp, L), 0.0);
+    float sunSpecP = (pow(rlp, 260.0) * 7.0 + pow(rlp, 22.0) * 0.55) * uSunI;
+    vec3 glassReflNear = (skyColor(normalize(vec3(Rp.x, max(Rp.y, -0.2), Rp.z))) * fres + uSunKey * sunSpecP * 0.6) * (0.92 + 0.16 * hash13(key + 29.0));
     float tintH = hash13(vec3(vId, 5.3, 8.1));
     vec3 tint = tintH < 0.45 ? normalize(uGlass + 1e-3) * 1.5 : (tintH < 0.75 ? normalize(uWarm + 1e-3) * 1.45 : vec3(1.0));
     vec3 trans = mix(vec3(1.0), tint, 0.45) * (1.0 - fres) * 0.7;
@@ -363,7 +385,7 @@ void main() {
       vec3 rdObj = -normalize(vViewObj);
       vec3 rd = vec3(abs(vNormalObj.x) > 0.5 ? rdObj.z : rdObj.x, rdObj.y, dot(rdObj, -vNormalObj));
       float room = interior(f * cellSize, rd, 3.5 + 3.5 * hash13(key + 3.0), hash13(key + 7.0)) * mix(0.55, 1.0, hash13(key + 9.0));
-      near = mix(frame, roomLight * room * trans + glassRefl, pane);
+      near = mix(frame, roomLight * room * trans + glassReflNear * mix(vec3(1.0), tint, 0.25), pane);
     }
     // far: rooms averaged, lit ones regrouped into cells 2^n larger, each one point of light at most
     float lod = clamp(ceil(log2(max(pxMax, 1e-4) / 0.3)), 0.0, 6.0);
@@ -523,6 +545,10 @@ void main() {
   // the sun's road: a tight glint and a broad golden sheen, both broken up by the waves
   float rl = max(dot(R, L), 0.0);
   refl += uSunKey * (pow(rl, 400.0) * 9.0 + pow(rl, 60.0) * 1.1) + uGold * pow(rl, 9.0) * 0.35;
+  // glitter on the sun's road: facets catching the sun, about a pixel wide at any distance, flickering
+  vec2 gc = floor(p / max(dist * 0.0028, 0.35));
+  float glint = step(0.965, hash12(gc + floor(t * 7.0 + hash12(gc) * 7.0)));
+  refl += uSunKey * glint * pow(rl, 24.0) * 3.2;
   vec3 c = mix(uDeep, refl, fres);
   float amount = atmosphere(cameraPosition, vWorld, uFogDensity) * 0.9;
   gl_FragColor = vec4(mix(c, hazeAlong(-V), amount), 1.0);
@@ -543,5 +569,177 @@ export function createWaterMaterial(sky: GoldenPalette, towerGlass: THREE.Color,
       uTowerGlass: { value: towerGlass },
       uWindow1: { value: window1 },
     },
+  })
+}
+
+/* ------------------------------------------------------------------ rooftops, beacons, traffic */
+
+const KIT_VERT = /* glsl */ `
+#include <common>
+out vec3 vNormalW;
+out vec3 vWorld;
+flat out float vId;
+void main() {
+  vNormalW = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+  vId = float(gl_InstanceID);
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`
+
+/**
+ * What stands on the roofs (cityLayout.buildRoofKit): plant rooms, cooling blocks, parapets and masts. Matte
+ * concrete and steel in the city's own light (the same sun, sky fill and aerial perspective as the facades).
+ */
+const KIT_FRAG = /* glsl */ `
+uniform float uFogDensity;
+uniform vec3 uRoof;
+uniform vec3 uSteel;
+uniform vec3 uHemiSky;
+uniform float uSunI;
+uniform float uHemiI;
+in vec3 vNormalW;
+in vec3 vWorld;
+flat in float vId;
+${SKY_GLSL}
+${ATMOSPHERE}
+${HASH}
+void main() {
+  vec3 N = normalize(vNormalW);
+  vec3 V = normalize(cameraPosition - vWorld);
+  float ndl = max(dot(N, normalize(uSunDir)), 0.0);
+  vec3 hemi = mix(uGround, uHemiSky, 0.5 + 0.5 * N.y);
+  float tone = hash13(vec3(vId, 2.1, 7.7));
+  vec3 albedo = mix(uRoof * 2.6, uSteel * 0.7, step(0.55, tone)) * mix(0.8, 1.2, fract(tone * 13.0));
+  vec3 col = albedo * (uSunKey * ndl * uSunI + hemi * uHemiI);
+  col = mix(col, hazeAlong(-V), atmosphere(cameraPosition, vWorld, uFogDensity));
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`
+
+export function createRoofKitMaterial(sky: GoldenPalette, p: CityPalette) {
+  return new THREE.ShaderMaterial({
+    vertexShader: KIT_VERT,
+    fragmentShader: KIT_FRAG,
+    uniforms: {
+      ...skyUniforms(sky),
+      uFogDensity: { value: 0.0003 },
+      uRoof: { value: p.roof },
+      uSteel: { value: p.steel },
+      uHemiSky: { value: sky.hemiSky },
+      uSunI: { value: LIGHT.sun * 0.6 },
+      uHemiI: { value: LIGHT.hemi * 0.38 },
+    },
+  })
+}
+
+/**
+ * The masts' aviation lights: red points that breathe (about 40 a minute, each mast its own phase), a few
+ * pixels wide at any distance, fading into the haze.
+ */
+const BEACON_VERT = /* glsl */ `
+attribute float aPhase;
+uniform float uTime;
+uniform float uScale;
+varying float vGlow;
+varying float vHaze;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  float dist = -mv.z;
+  float pulse = pow(0.5 + 0.5 * sin(uTime * 4.2 + aPhase * 6.2832), 3.0);
+  vGlow = 0.25 + 0.75 * pulse;
+  vHaze = 1.0 - exp(-dist * 0.00035);
+  gl_PointSize = clamp(540.0 / max(dist, 1.0), 2.5, 7.0) * uScale; // uScale: the drawing buffer's pixel ratio
+  gl_Position = projectionMatrix * mv;
+}`
+
+const BEACON_FRAG = /* glsl */ `
+uniform vec3 uColor;
+varying float vGlow;
+varying float vHaze;
+void main() {
+  float r = length(gl_PointCoord - 0.5) * 2.0;
+  float a = smoothstep(1.0, 0.0, r);
+  gl_FragColor = vec4(uColor * (a * a * 2.6 + a * 0.6) * vGlow * (1.0 - 0.7 * vHaze), 1.0);
+}`
+
+export function createBeaconMaterial(color: THREE.Color, scale: number) {
+  return new THREE.ShaderMaterial({
+    vertexShader: BEACON_VERT,
+    fragmentShader: BEACON_FRAG,
+    uniforms: { uTime: { value: 0 }, uColor: { value: color }, uScale: { value: scale } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  })
+}
+
+/**
+ * Traffic in the avenues, at street level: every street of the city's 29° grid carries two lanes, headlights
+ * one way (--window-1), tail-lights the other (--beacon), cars 4.5 m long in moving streams with gaps. Drawn
+ * additively over the ground, under the buildings (depth-tested). Lanes thinner than a pixel and cars shorter
+ * than one fade to their average (no shimmer): from altitude the avenues read as continuous rivers of light.
+ */
+const TRAFFIC_VERT = /* glsl */ `
+out vec3 vWorld;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`
+
+const TRAFFIC_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uFogDensity;
+uniform vec3 uHead;
+uniform vec3 uTail;
+in vec3 vWorld;
+${SKY_GLSL}
+${ATMOSPHERE}
+${HASH}
+// one lane: offset from the street's centre line (m), direction, the streets' index
+float lane(float across, float along, float off, float dir, float line, float pxA, float pxL) {
+  float w = 0.9;
+  float d = abs(across - off);
+  float wA = max(w, pxA);
+  float cov = (1.0 - smoothstep(wA * 0.6, wA, d)) * (w / wA);
+  float speed = 9.0 + 5.0 * hash12(vec2(line, off));
+  float s = (along + dir * uTime * speed + hash12(vec2(line, 3.1)) * 40.0) / 18.0;
+  float carId = floor(s);
+  float present = step(0.35, hash12(vec2(carId, line + off)));
+  float body = step(fract(s), 0.25) * present;
+  float avg = 0.25 * 0.65;
+  float k = smoothstep(0.08, 0.3, pxL / 18.0);
+  return cov * mix(body, avg, k);
+}
+void main() {
+  vec2 p = vWorld.xz;
+  if (length(p) < 60.0) discard;
+  // into the grid's own axes (29°), street centre lines between the blocks (pitch 32 m, offset 16)
+  float c = cos(0.50615), sn = sin(0.50615);
+  vec2 g = vec2(p.x * c + p.y * sn, -p.x * sn + p.y * c);
+  vec2 cell = (g - 16.0) / 32.0;
+  vec2 line = floor(cell + 0.5);
+  vec2 across = (cell - line) * 32.0;
+  vec2 px = fwidth(g);
+  float pxM = max(px.x, px.y);
+  // avenues (every line of w) both ways; cross streets every fourth line of u
+  float head = lane(across.x, g.y, 2.4, 1.0, line.x, px.x, px.y) + step(mod(line.y, 4.0), 0.5) * lane(across.y, g.x, -2.4, -1.0, line.y + 91.0, px.y, px.x);
+  float tail = lane(across.x, g.y, -2.4, -1.0, line.x + 47.0, px.x, px.y) + step(mod(line.y, 4.0), 0.5) * lane(across.y, g.x, 2.4, 1.0, line.y + 13.0, px.y, px.x);
+  vec3 col = uHead * head * 0.85 + uTail * tail * 0.7;
+  col *= 1.0 - atmosphere(cameraPosition, vWorld, uFogDensity);
+  col *= 1.0 - smoothstep(4.0, 9.0, pxM); // beyond a few kilometres: gone into the haze
+  gl_FragColor = vec4(col, 1.0);
+}`
+
+export function createTrafficMaterial(sky: GoldenPalette, head: THREE.Color, tail: THREE.Color) {
+  return new THREE.ShaderMaterial({
+    vertexShader: TRAFFIC_VERT,
+    fragmentShader: TRAFFIC_FRAG,
+    uniforms: { ...skyUniforms(sky), uTime: { value: 0 }, uFogDensity: { value: 0.0003 }, uHead: { value: head }, uTail: { value: tail } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
   })
 }

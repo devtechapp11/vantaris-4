@@ -6,7 +6,8 @@
 //   railing (its handrail tops out at 571.1, the camera stays above 571.5 where it crosses the deck's edge);
 //   the penthouse's open door in the south glass (x in [-4.35, -1.65], 580 < y < 584.6), after PENT_FROM.
 //   node scripts/check-camera.mjs
-import { sampleCamera, PENTHOUSE, ROOF_VALES, FLOOR_Y, PENT_FROM } from '../src/landing/towerCamera.ts'
+import { sampleCamera, followCamera, PENTHOUSE, ROOF_VALES, FLOOR_Y, PENT_FROM } from '../src/landing/towerCamera.ts'
+import { TOWER_T_DAMP, LENIS_LERP } from '../src/landing/towerFeel.ts'
 import * as THREE from 'three'
 
 const ENVELOPE = 30, TOP = 602, CROWN = { y0: 570, half: 23, portal: 8, slab: 577.5 }
@@ -20,12 +21,9 @@ const VALES = [
 const s = { pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 0, onRail: false, cabinY: 0 }
 const bad = []
 let prev = null
-for (const aspect of [1.6, 1.0, 0.46]) {
-  prev = null
-  for (let i = 0; i <= 4000; i++) {
-    const t = i / 4000
-    const { x, y, z } = sampleCamera(t, 1, aspect, s).pos
-    const at = `aspect ${aspect} t ${t.toFixed(4)} → (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`
+/** Checks one camera position (t: the scroll progress it belongs to; prev: the previous position, or null). */
+function check(t, x, y, z, label) {
+    const at = `${label} t ${t.toFixed(4)} → (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`
     for (const [vx, vy, vz] of VALES) {
       if (Math.hypot(x - vx, z - vz) < 0.45 && y > vy - 0.1 && y < vy + 2) bad.push(`${at}: inside a Vale`)
     }
@@ -41,17 +39,52 @@ for (const aspect of [1.6, 1.0, 0.46]) {
     }
     prev = { x, y, z }
     const inEnvelope = Math.abs(x) < ENVELOPE && Math.abs(z) < ENVELOPE && y < TOP
-    if (!inEnvelope) continue
+    if (!inEnvelope) return
     const inCrownVolume = Math.abs(x) < CROWN.half && Math.abs(z) < CROWN.half && y > CROWN.y0
     const onTerrace = inCrownVolume && y > CROWN.y0 + 0.5 && y < CROWN.slab
     const inPenthouse = t > PENT_FROM && inCrownVolume && y > PENTHOUSE.y + 0.5 && y < PENTHOUSE.y + PENTHOUSE.height - 0.3 && z < gz + 0.5
     // open air in front of the crown (z 23 → 30), above the deck: the portal's mouth and the door's porch
     const inFront = Math.abs(x) < CROWN.portal && z >= CROWN.half - 0.5 && y > CROWN.y0 + 0.5
     if (!(onTerrace || inPenthouse || inFront)) bad.push(`${at}: inside the tower`)
+}
+
+// 1. The path itself (what a still scroll shows)
+for (const aspect of [1.6, 1.0, 0.46]) {
+  prev = null
+  for (let i = 0; i <= 4000; i++) {
+    const t = i / 4000
+    const { x, y, z } = sampleCamera(t, 1, aspect, s).pos
+    check(t, x, y, z, `aspect ${aspect}`)
+  }
+}
+const pathBad = bad.length
+
+// 2. The camera in motion: the runtime's whole chain at 60 fps. The page scrolls at a steady speed (a full
+// descent, then a climb back, in `secs`), Lenis smooths it (lerp), t follows (TOWER_T_DAMP), then the camera's
+// position follows its sample (CAM_DAMP, held to CAM_LEASH metres). A damped camera cuts corners: this is where
+// it would go through a wall.
+const dt = 1 / 60
+for (const secs of [2.5, 5, 10, 25]) {
+  for (const aspect of [1.6, 0.46]) {
+    prev = null
+    let scroll = 0, t = 0
+    const cam = new THREE.Vector3()
+    let first = true
+    const frames = Math.round(secs / dt)
+    for (let f = 0; f <= frames * 2 + 120; f++) {
+      const goal = f <= frames ? f / frames : Math.max(0, 1 - (f - frames - 60) / frames)
+      scroll = THREE.MathUtils.damp(scroll, goal, LENIS_LERP * 60, dt)
+      t = THREE.MathUtils.damp(t, scroll, TOWER_T_DAMP, dt)
+      sampleCamera(t, 1, aspect, s)
+      if (first) cam.copy(s.pos)
+      else followCamera(cam, s.pos, dt)
+      first = false
+      check(t, cam.x, cam.y, cam.z, `moving (${secs} s, aspect ${aspect})`)
+    }
   }
 }
 if (bad.length) {
-  console.error(`check-camera: ${bad.length} bad samples, first:\n  ${bad.slice(0, 10).join('\n  ')}`)
+  console.error(`check-camera: ${pathBad} bad samples on the path, ${bad.length - pathBad} in motion; first:\n  ${bad.slice(0, 10).join('\n  ')}`)
   process.exit(1)
 }
-console.log('check-camera: one continuous shot, never inside the tower, a Vale or a railing (3 aspect ratios × 4001 samples).')
+console.log('check-camera: one continuous shot, never inside the tower, a Vale or a railing (the path: 3 aspect ratios × 4001 samples; in motion: descents of 2.5 to 25 s, damped as at runtime).')

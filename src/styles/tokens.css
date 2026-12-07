@@ -47,12 +47,14 @@
      the landing's 3D scene only (sky, lights, shaders: see scripts/check-palette.mjs), never the interface. */
   --glass-tower: #0B1220;
   --sky-1: #0E1A2E;
-  --sky-2: #233A5C;
+  --sky-2: #1E3B66;
   --sky-zenith: #132238;
   --sky-sunset: #1A2740;
   --horizon-sunset: #C9B8C4;
-  --sunset-gold: #F2B07E;
+  --sunset-gold: #FFB980;
   --sunset-warm: #E89A6B;
+  /* aviation warning lights on the masts, and the avenues' tail-lights (3D only) */
+  --beacon: #E0453A;
   --sun-key: #FFD6B0;
   --hemi-ground: #2A3B55;
   --window-1: #E6EDF5;

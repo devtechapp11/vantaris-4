@@ -3,7 +3,7 @@
 //
 // A macOS trackpad sends a stream of small wheel deltas. Per viewport (1440 px at DPR 2, a Retina MacBook; 375 px
 // at DPR 3, a phone-width window), this sends gestures of 120 impulses of wheel(0, 35), 16 ms apart, until the
-// penthouse (100 %), then one gesture back up, with the pointer resting over the cards and the plans (they must
+// penthouse (100 %; at most 24, the 1500vh track takes about 15), then one gesture back up, with the pointer resting over the cards and the plans (they must
 // not catch the wheel). It records every requestAnimationFrame of the page and fails on:
 //   - a frame interval over 32 ms while the page scrolls (a dropped frame pair: a visible hitch);
 //   - scrollY going the wrong way, stalling for more than 6 frames under a live gesture, or jumping (a frame step
@@ -49,7 +49,7 @@ for (const v of VIEWS) {
   const marks = { downEnd: 0, upStart: 0 }
   let gestures = 0
   // down, gesture after gesture, until the penthouse
-  while (gestures < 12 && (await page.evaluate(() => scrollY)) < max - 2) {
+  while (gestures < 24 && (await page.evaluate(() => scrollY)) < max - 2) {
     for (let i = 0; i < PER_GESTURE; i++) {
       await page.mouse.wheel(0, IMPULSE)
       await page.waitForTimeout(16)
@@ -90,11 +90,15 @@ for (const v of VIEWS) {
   const jumps = down.filter((d) => d > Math.max(4 * median, 60)).length
   // the longest run of still frames during the down gestures, before the bottom
   let stall = 0
+  let stallAt = 0
   let run = 0
   for (let i = 0; i < down.length; i++) {
     const atBottom = rec.y[i + 1] >= max - 2
     run = down[i] === 0 && !atBottom ? run + 1 : 0
-    stall = Math.max(stall, run)
+    if (run > stall) {
+      stall = run
+      stallAt = rec.y[i + 1] / max
+    }
   }
   const tail = 0.6 * 60 // the landing frames after the last gesture are still
   const problems = []
@@ -102,7 +106,7 @@ for (const v of VIEWS) {
   if (reached < max - 2) problems.push(`stopped at ${((reached / max) * 100).toFixed(1)} %`)
   if (backward) problems.push(`${backward} frame(s) scrolled the wrong way`)
   if (jumps) problems.push(`${jumps} jump(s) over 4× the median step (${median.toFixed(1)} px)`)
-  if (stall > 6 && stall < tail) problems.push(`a stall of ${stall} frames under a live gesture`)
+  if (stall > 6 && stall < tail) problems.push(`a stall of ${stall} frames under a live gesture (at ${(stallAt * 100).toFixed(1)} %)`)
   if (rec.ratio > v.cap + 0.01) problems.push(`canvas drawn at DPR ${rec.ratio.toFixed(2)} (cap ${v.cap})`)
   if (rec.poster) problems.push('fell back to the posters')
   problems.push(...errors)
