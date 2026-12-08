@@ -9,8 +9,8 @@
   font-weight: 400;
 }
 /* the scroll track of the live landing: long and linear, every step of a trackpad moves the climb the same amount */
-.tw-track { height: 1500vh; }
-@media (max-width: 600px) { .tw-track { height: 1250vh; } }
+.tw-track { height: 840vh; }
+@media (max-width: 600px) { .tw-track { height: 720vh; } }
 .tw-canvas { position: fixed; inset: 0; z-index: 0; }
 /* the vignette, in CSS rather than a post-processing pass */
 .tw-canvas::after {
@@ -33,7 +33,7 @@
 }
 
 /* Mono data: labels in Plex Medium, figures in Plex SemiBold. */
-.tw-caption, .tw-prompt, .tw-floors button, .tw-sound, .tw-nav-links button, .tw-nav-floor, .tw-kicker, .tw-floor-sub, .tw-tag,
+.tw-caption, .tw-prompt, .tw-floors button, .tw-sound, .tw-kicker, .tw-floor-sub, .tw-tag,
 .tw-module-name, .tw-bubble, .tw-board, .tw-plan-badge, .tw-closed, .tw-vault figcaption {
   font-family: var(--font-data);
   font-weight: 500;
@@ -58,17 +58,17 @@
 /* ---------- Nav pill ---------- */
 .tw-nav {
   position: fixed; z-index: 50; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 12px); transform: translateX(-50%);
-  display: flex; align-items: center; gap: 14px; padding: 6px 8px 6px 16px; border-radius: 999px;
-  max-width: calc(100vw - 24px);
+  display: flex; align-items: center; justify-content: space-between; gap: 40px; padding: 6px 6px 6px 18px; border-radius: 999px;
+  max-width: calc(100vw - 32px);
 }
 .tw-nav-brand { flex: none; display: flex; align-items: center; min-height: 44px; color: var(--window-1); }
-.tw-nav-floor { color: var(--window-2); white-space: nowrap; }
-.tw-nav-links { display: flex; align-items: center; gap: 2px; }
-.tw-nav-links button {
-  min-height: 44px; padding: 0 12px; border-radius: 999px; color: var(--window-2); background: none; border: 0; cursor: pointer;
+.tw-nav-enter {
+  min-height: 44px; padding: 0 22px; border-radius: 999px; border: 0; cursor: pointer;
+  background: var(--chrome-button); color: var(--void); font: 600 13px var(--font-data); letter-spacing: 0.14em; text-transform: uppercase;
 }
-.tw-nav-links button:hover { color: var(--window-1); }
-.tw-nav-links .tw-nav-enter { background: var(--chrome-button); color: var(--void); font-weight: 600; }
+.tw-nav-enter:hover { filter: brightness(1.06); }
+/* the cursor over a Vale (TowerScene's ray): a click spreads the Midas touch */
+.tw-over-vale, .tw-over-vale body { cursor: pointer; }
 .tw :focus-visible { outline: 2px solid var(--window-1); outline-offset: 2px; }
 
 /* ---------- HUD ---------- */
@@ -308,16 +308,13 @@
   .tw-caption { max-width: 60vw; }
 }
 @media (max-width: 600px) {
-  .tw-nav { gap: 4px; padding-left: 12px; }
+  .tw-nav { gap: 28px; padding-left: 14px; }
   .tw-h1 { font-size: clamp(32px, 9.4vw, 40px); }
   .tw-reveal { bottom: 84px; }
   .tw-floor, .tw-ph, .tw-modules { bottom: 76px; }
   .tw-card { bottom: 84px; }
   .tw-bubble { top: 62svh; }
   .tw-dive-copy { top: calc(env(safe-area-inset-top, 0px) + 128px); }
-  .tw-nav-links button { padding: 0 8px; font-size: 11px; }
-  .tw-nav-floor { display: none; }
-  .tw-nav-brand > span > :not(:first-child) { display: none; }
   .tw-prompt { display: none; }
   /* phones: the caption reads under the nav pill, the bottom belongs to the sheets */
   .tw-caption { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 68px); max-width: calc(100vw - 32px); font-size: 10px; }

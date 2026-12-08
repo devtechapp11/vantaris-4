@@ -21,7 +21,7 @@ import FirstDealCard, { PENDING_KEY } from '../onboarding/FirstDealCard'
 import { FIRST_DEAL_TICKET } from '../onboarding/firstDeal'
 import { saveState } from '../onboarding/machine'
 import { ACTS, CRASH_AT, createTowerTimeline, towerState, type ActId } from './towerTimeline'
-import { LENIS_LERP } from './towerFeel'
+import { LENIS_LERP, WHEEL_MULTIPLIER } from './towerFeel'
 import { SplitFlap, type Floor } from './SplitFlap'
 import { towerFrame, towerLive } from './towerLive'
 import { rememberedSound, rememberSound, towerSound } from './towerSound'
@@ -43,6 +43,7 @@ const ACT_UI: Record<ActId, ActUi> = {
   reveal: { kicker: 'VANTARIS TOWER', line: 'ELEVATION 180 M', prompt: 'SCROLL TO ASCEND', floor: null },
   dive: { kicker: 'APPROACH', line: 'TOWER 600 M', prompt: 'SCROLL TO ASCEND', floor: null },
   rooftop: { kicker: 'ROOFTOP DECK', line: 'ELEVATION 600 M', prompt: 'SCROLL TO DESCEND', floor: 'MD' },
+  elevator: { kicker: 'PANORAMIC ELEVATOR', line: 'THREE TRADING FLOORS', prompt: 'SCROLL TO DESCEND', floor: null },
   analyst: { kicker: 'FLOOR 01', line: 'ANALYST', prompt: 'SCROLL TO RISE', floor: '01' },
   associate: { kicker: 'FLOOR 02', line: 'ASSOCIATE', prompt: 'SCROLL TO RISE', floor: '02' },
   vp: { kicker: 'FLOOR 03', line: 'VICE PRESIDENT', prompt: 'SCROLL TO RISE', floor: '03' },
@@ -51,6 +52,8 @@ const ACT_UI: Record<ActId, ActUi> = {
 const FLOORS: Floor[] = ['01', '02', '03', 'MD']
 /** Where a floor marker takes the elevator. */
 const FLOOR_ACT: Record<Floor, ActId> = { '01': 'analyst', '02': 'associate', '03': 'vp', MD: 'penthouse' }
+/** While the cabin moves, no card: the ride is the shot. */
+const RIDES = [[0.39, 0.465], [0.545, 0.575], [0.65, 0.68], [0.755, 0.82]] as const
 const FLOOR_NAME: Record<Floor, string> = { '01': 'Floor 01, Analyst', '02': 'Floor 02, Associate', '03': 'Floor 03, Vice President', MD: 'Summit penthouse, Managing Director' }
 /** Width is rank (titles of 40 px and more only). */
 const RANK = {
@@ -67,18 +70,21 @@ const rankStyle = (r: Rank) => ({ fontStretch: RANK[r].stretch, fontWeight: RANK
  * penthouse's last approach. Outside it, the card rests at its top or its end.
  */
 const SCROLLERS: Partial<Record<ActId, readonly [number, number]>> = {
-  analyst: [0.37, 0.47],
-  associate: [0.53, 0.63],
-  vp: [0.69, 0.79],
-  penthouse: [0.86, 0.98],
+  analyst: [0.47, 0.54],
+  associate: [0.58, 0.645],
+  vp: [0.685, 0.75],
+  penthouse: [0.85, 0.98],
 }
 const THREE_CLAMP = (x: number) => Math.min(1, Math.max(0, x))
 
-/** Which act's DOM is on screen at t: nothing over the opening shot, the manifesto from 6 % to the crash zoom at 10 %. */
+/** Which act's DOM is on screen at t: nothing over the opening shot, the manifesto from 3.5 % to the crash zoom
+ *  (8.5 %), nothing while the camera flies to the terrace or rides the cabin. */
 function panelAt(t: number): ActId | null {
-  if (t < 0.06) return null
-  if (t < 0.1) return 'reveal' // leaves as the crash zoom starts (CRASH_AT)
-  if (t < 0.12) return null
+  if (t < 0.035) return null
+  if (t < CRASH_AT) return 'reveal' // leaves as the crash zoom starts
+  if (t < 0.095) return null
+  if (t >= 0.18 && t < 0.2) return null
+  for (const [a, b] of RIDES) if (t >= a && t < b) return null
   let cur: ActId = 'dive'
   for (const a of ACTS) if (t >= a.at - 0.001) cur = a.id
   return cur
@@ -100,8 +106,8 @@ function useNoGlass() {
 }
 
 /**
- * The landing: « Vantaris Tower, NYC skyline ». A fixed 3D scene driven by one scroll timeline (1500 vh),
- * seven acts of real DOM text over it, the permanent HUD (nav pill, caption, scroll prompt, split-flap,
+ * The landing: « Vantaris Tower, NYC skyline ». A fixed 3D scene driven by one scroll timeline (840 vh), four
+ * acts (the skyline, the rooftop, the elevator past the three trading floors, the penthouse) of real DOM text over it, the permanent HUD (nav pill, caption, scroll prompt, split-flap,
  * sound pill). Reduced motion, no WebGL2 or a device that can't keep up: the same text over still posters.
  */
 export default function TowerLanding() {
@@ -169,9 +175,9 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
     if (!el) return undefined
     // Zero friction: the wheel always drives the tower. No element captures it (the cards and the plans don't
     // scroll on their own: their content follows the page, see SCROLLERS). A soft, velvet chain (towerCamera.ts):
-    // Lenis (lerp 0.095; wheelMultiplier 0.48, so a macOS flick glides instead of jumping a floor) → the scroll's
+    // Lenis (lerp 0.11; wheelMultiplier 0.62, so a macOS flick glides instead of jumping a floor) → the scroll's
     // raw progress (targetT) → t, damped every frame → the camera, damped and leashed to its path.
-    const lenis = new Lenis({ autoRaf: false, lerp: LENIS_LERP, wheelMultiplier: 0.48, touchMultiplier: 1, gestureOrientation: 'vertical', smoothWheel: true, allowNestedScroll: false })
+    const lenis = new Lenis({ autoRaf: false, lerp: LENIS_LERP, wheelMultiplier: WHEEL_MULTIPLIER, touchMultiplier: 1, gestureOrientation: 'vertical', smoothWheel: true, allowNestedScroll: false })
     lenis.on('scroll', ScrollTrigger.update)
     // One clock, in this order: the smoothed scroll, the timeline (synchronously, from Lenis's scroll event),
     // t's damp, then the scene's frame. Never two requestAnimationFrame loops racing each other.
@@ -262,7 +268,7 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
   }, [])
 
   return (
-    // 1500 vh (1250 on phones, tower.css): a long, linear track (ease 'none'), every millimetre of trackpad
+    // 840 vh (720 on phones, tower.css): a dense, linear track (ease 'none'), every millimetre of trackpad
     // advances the climb the same amount
     <div ref={root} className="tw tw--live tw-track">
       <TowerGlassFilter />
@@ -273,7 +279,7 @@ function LiveLanding({ enter, played, setPlayed, onDegrade }: LandingProps & { o
       <div className={`tw-preloader ${ready ? 'is-gone' : ''}`} aria-hidden={ready}>
         <Logo size={30} />
       </div>
-      <LiveNavPill nav={nav} act={act} />
+      <LiveNavPill nav={nav} />
       {act === 'dive' && <Viewfinder />}
       <main id="main" tabIndex={-1} className="tw-acts">
         <h1 className="visually-hidden">Vantaris: don't study finance. Do finance.</h1>
@@ -313,22 +319,14 @@ function Panel({ act, on, className = '', children }: { act: ActId; on: boolean;
 
 /* ---------- Permanent HUD ---------- */
 
-function NavPill({ nav, act }: { nav: Nav; act: ActId }) {
-  const floor = ACT_UI[act].floor
-  const inside = act === 'analyst' || act === 'associate' || act === 'vp' || act === 'penthouse'
+/** The showcase's nav: the monogram and ENTER, nothing else (Path, Blitz, Vault and Rank live in the app). */
+function NavPill({ nav }: { nav: Nav }) {
   return (
     <header className="tw-nav glass glass--liquid">
       <Link to="/" className="tw-nav-brand" aria-label={`${BRAND.name}, home`}>
         <Logo size={20} />
       </Link>
-      {inside && floor && <span className="tw-nav-floor" aria-hidden="true">{floor === 'MD' ? 'PENTHOUSE' : `FLOOR ${floor}`}</span>}
-      <nav className="tw-nav-links" aria-label="The tower">
-        <button type="button" onClick={() => nav.go('analyst')}>Path</button>
-        <button type="button" onClick={() => nav.go('associate')}>Blitz</button>
-        <button type="button" onClick={() => nav.go('vp')}>Vault</button>
-        <button type="button" onClick={() => nav.go('vp')}>Rank</button>
-        <button type="button" className="tw-nav-enter" onClick={nav.enter}>Enter</button>
-      </nav>
+      <button type="button" className="tw-nav-enter" onClick={nav.enter}>Enter</button>
     </header>
   )
 }
@@ -775,8 +773,11 @@ function Ticket({ played, nav }: { played: Played; nav: Nav }) {
         <div><dt>{k.type}</dt><dd>{k.value}</dd></div>
         {played && <div><dt>{k.status}</dt><dd>{played.seconds.toFixed(1)} S</dd></div>}
       </dl>
+      <button type="button" className="btn btn--primary btn--lg tw-btn tw-ticket-cta" onClick={nav.enter}>
+        START FREE <ArrowIcon />
+      </button>
       {!played && (
-        <button type="button" className="tw-link" onClick={() => nav.go('analyst')}>Play it on Floor 01</button>
+        <button type="button" className="tw-link" onClick={() => nav.go('analyst')}>Or play the sample deal on Floor 01</button>
       )}
     </div>
   )
@@ -790,7 +791,7 @@ function Penthouse({ nav, played }: { nav: Nav; played: Played }) {
       <h2 id="tw-plans-title" className="tw-ph-title" style={rankStyle('md')} tabIndex={-1}>START FREE. UPGRADE WHEN YOU&apos;RE WINNING.</h2>
       <Plans />
       <p className="tw-ph-free">
-        <Link to="/start" className="tw-link">Start free</Link>. Cancel anytime. Payments by Razorpay, in rupees. <Link className="tw-link" to="/subscription-terms">Terms</Link>
+        Cancel anytime. Payments by Razorpay, in rupees. <Link className="tw-link" to="/subscription-terms">Terms</Link>
       </p>
       <Ticket played={played} nav={nav} />
       <footer className="tw-foot">
@@ -803,7 +804,7 @@ function Penthouse({ nav, played }: { nav: Nav; played: Played }) {
 
 /* ---------- Poster mode: no canvas, no Lenis, no snap ---------- */
 
-const POSTER_ACTS: { id: ActId; img: number }[] = [
+const POSTER_ACTS: { id: Exclude<ActId, 'skyline' | 'elevator'>; img: number }[] = [
   { id: 'reveal', img: 1 }, { id: 'dive', img: 2 }, { id: 'rooftop', img: 3 }, { id: 'analyst', img: 4 },
   { id: 'associate', img: 5 }, { id: 'vp', img: 6 }, { id: 'penthouse', img: 7 },
 ]
@@ -834,7 +835,7 @@ function PosterLanding({ enter, played, setPlayed, resumeAt = null }: LandingPro
         ))}
       </div>
       <a href="#tw-plans" className="tw-skip" onClick={(e) => { e.preventDefault(); go('penthouse'); document.getElementById('tw-plans-title')?.focus() }}>Skip to plans</a>
-      <NavPill nav={nav} act={act} />
+      <NavPill nav={nav} />
       <main id="main" tabIndex={-1} className="tw-sections">
         <h1 className="visually-hidden">Vantaris: don't study finance. Do finance.</h1>
         {POSTER_ACTS.map((p) => (

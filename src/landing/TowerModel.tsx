@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { useGLTF, useTexture } from '@react-three/drei'
 import * as THREE from 'three'
 import { readTokenColor } from './cityMaterials'
-import { CABIN_AT, DECK_TOP, FLOOR_Y, PENT_FLOOR_TOP, PENTHOUSE, RAIL_FROM } from './towerCamera'
+import { CABIN_AT, DECK_TOP, FLOOR_Y, PENT_FLOOR_TOP, PENTHOUSE } from './towerCamera'
 import { towerState } from './towerTimeline'
 import { towerLive } from './towerLive'
 
@@ -30,6 +30,8 @@ export const preloadTower = () => TOWER_MODELS.forEach((u) => useGLTF.preload(u,
 type Mats = ReturnType<typeof useTowerMaterials>
 
 /** Dark stone tiles: lighter seams on a 1 m grid (multiplies the deck colour). */
+const PBR_MAPS = ['steel-color', 'steel-normal', 'steel-rough', 'marble-color', 'marble-normal', 'marble-rough'].map((n) => `/textures/pbr/${n}.webp`)
+
 function tiles(repeat: number) {
   const cv = document.createElement('canvas')
   cv.width = cv.height = 128
@@ -117,14 +119,26 @@ function sunRakeTexture() {
 
 function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
   // brushed steel: Poly Haven's scratched plate (roughness + normal), stretched along each member's length
-  const [rough, normal] = useTexture(['/textures/steel-rough.jpg', '/textures/steel-normal.jpg'])
+  // CC0 PBR maps (public/textures/pbr/LICENSE.md): ambientCG's brushed steel (Metal009) and black marble
+  // (Marble016), 1k WebP
+  const pbr = useTexture(PBR_MAPS)
   const mats = useMemo(() => {
     const c = (n: string) => readTokenColor(n)
-    for (const t of [rough!, normal!]) {
+    const [steelColor, steelNormal, steelRough, marbleColor, marbleNormal, marbleRough] = pbr as THREE.Texture[] as [THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture]
+    for (const t of pbr) {
       t.wrapS = t.wrapT = THREE.RepeatWrapping
-      t.anisotropy = 4
+      t.anisotropy = 8
     }
-    const steelMaps = { roughnessMap: rough, normalMap: normal, normalScale: new THREE.Vector2(0.35, 0.35) }
+    steelColor.colorSpace = marbleColor.colorSpace = THREE.SRGBColorSpace
+    const steelMaps = { map: steelColor, roughnessMap: steelRough, normalMap: steelNormal, normalScale: new THREE.Vector2(0.4, 0.4) }
+    // the slabs: one marble tile per 2 m slab on the terrace (46 m: 23 repeats), the same scale in the penthouse
+    const slab = (t: THREE.Texture, n: number) => {
+      const k = t.clone()
+      k.repeat.set(n, n)
+      k.needsUpdate = true
+      return k
+    }
+    const marble = (n: number) => ({ map: slab(marbleColor, n), roughnessMap: slab(marbleRough, n), normalMap: slab(marbleNormal, n), normalScale: new THREE.Vector2(0.5, 0.5) })
     return {
       exo: new THREE.MeshStandardMaterial({ color: c('--steel-500'), metalness: 0.85, roughness: 0.4, envMapIntensity: 1.1 }),
       // smoked glass that mirrors the golden sky (a cube of the sky dome) and catches the low sun
@@ -142,12 +156,12 @@ function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
       // the trio's mirror images (as the penthouse floor does). The sheen stays soft (roughness 0.32): a mirror
       // finish turned the skyline into a shimmering noise at grazing angles. Dark, not black: the 7° sun lights a
       // floor with a tenth of its power, and on black stone neither it nor the figures' long shadows read
-      deckTop: new THREE.MeshPhysicalMaterial({ color: c('--steel-500'), map: tiles(23), roughness: 0.32, metalness: 0, specularIntensity: 0.55, specularColor: c('--sun-key'), transparent: true, opacity: 0.9, envMapIntensity: 0.55 }),
+      deckTop: new THREE.MeshPhysicalMaterial({ color: c('--steel-500'), ...marble(23), roughness: 0.9, metalness: 0, specularIntensity: 0.55, specularColor: c('--sun-key'), transparent: true, opacity: 0.9, envMapIntensity: 0.55 }),
       pit: new THREE.MeshBasicMaterial({ color: c('--void'), side: THREE.BackSide }),
       stone: new THREE.MeshStandardMaterial({ color: c('--void-2'), roughness: 0.1, metalness: 0.3, envMapIntensity: 0.9 }),
       // the penthouse's polished black stone: a little see-through, over the MD's mirror image (Penthouse)
       // the low sun lies along it as a long warm sheen, not a blown-out disc: low specular, a soft coat
-      polished: new THREE.MeshPhysicalMaterial({ color: c('--steel-800'), roughness: 0.62, metalness: 0, specularIntensity: 0.3, specularColor: c('--sun-key'), transparent: true, opacity: 0.8, envMapIntensity: 0.35 }),
+      polished: new THREE.MeshPhysicalMaterial({ color: c('--steel-500'), ...marble(12), roughness: 1, metalness: 0, specularIntensity: 0.3, specularColor: c('--sun-key'), transparent: true, opacity: 0.8, envMapIntensity: 0.35 }),
       darkGlass: new THREE.MeshPhysicalMaterial({ color: c('--void-2'), roughness: 0.12, metalness: 0.3, clearcoat: 1, envMapIntensity: 0.8 }),
       cove: new THREE.MeshBasicMaterial({ color: c('--window-1').multiplyScalar(1.05), toneMapped: false }),
       chartScreen: new THREE.MeshBasicMaterial({ map: chartTexture(c('--window-2')), toneMapped: false, color: new THREE.Color(1.5, 1.5, 1.5) }),
@@ -163,12 +177,15 @@ function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
       desk: new THREE.MeshPhysicalMaterial({ color: c('--void-2'), roughness: 0.15, metalness: 0.25, clearcoat: 1, envMapIntensity: 0.8 }),
       screen: new THREE.MeshStandardMaterial({ color: c('--void'), emissive: c('--window-2'), emissiveIntensity: 1.6 }),
       ceiling: new THREE.MeshStandardMaterial({ color: c('--void'), emissive: c('--window-1'), emissiveIntensity: 2.2 }),
-      // extra-clear glass without transmission (which re-renders the scene): reflections carry the material
-      cabin: new THREE.MeshPhysicalMaterial({ color: c('--window-1'), transparent: true, opacity: lowPower ? 0.14 : 0.1, roughness: 0.02, metalness: 0.1, depthWrite: false, envMapIntensity: 1.2, side: THREE.DoubleSide }),
+      // extra-clear, high-reflectance glass. Not a transmission material (MeshTransmissionMaterial or three's
+      // own transmission re-render the whole city into a buffer every frame): clear glass is the view behind it
+      // plus its Fresnel reflection, so the glass adds only the reflection (black body, IOR 1.5, a clear coat;
+      // additive). 4 % head-on, rising toward grazing angles; held low (a full mirror at grazing hid the Vale behind the side pane).
+      cabin: new THREE.MeshPhysicalMaterial({ color: c('--void'), roughness: 0.015, metalness: 0, ior: 1.5, specularIntensity: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.02, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, envMapIntensity: 0.32, side: THREE.DoubleSide }),
       brushed: new THREE.MeshStandardMaterial({ color: c('--chrome-300'), metalness: 1, roughness: 0.5, ...steelMaps }),
       band: new THREE.MeshStandardMaterial({ color: c('--chrome-600'), metalness: 0.9, roughness: 0.38 }),
     }
-  }, [lowPower, rough, normal])
+  }, [lowPower, pbr])
   // Glass and metal reflect the sky (a small cube of the sky dome, see TowerScene), not Vale's studio strips.
   useEffect(() => {
     for (const m of [mats.exo, mats.glass, mats.roomPanel, mats.steel, mats.platinum, mats.chrome, mats.band, mats.deck, mats.deckTop, mats.railGlass, mats.room, mats.desk, mats.stone, mats.polished, mats.darkGlass, mats.cabin, mats.brushed]) {
@@ -177,10 +194,11 @@ function useTowerMaterials(envMap: THREE.Texture | null, lowPower: boolean) {
     }
   }, [envMap, mats])
   useEffect(() => () => Object.values(mats).forEach((m) => {
-    ;(m as THREE.MeshStandardMaterial).map?.dispose()
+    const s = m as THREE.MeshStandardMaterial
+    for (const t of [s.map, s.roughnessMap, s.normalMap]) t?.dispose()
     m.dispose()
   }), [mats])
-  useEffect(() => () => [rough, normal].forEach((t) => t?.dispose()), [rough, normal])
+  useEffect(() => () => pbr.forEach((t) => t.dispose()), [pbr])
   return mats
 }
 
@@ -469,7 +487,7 @@ function CabinLight() {
  * One light rides with the cabin and models the Vale of the floor in view. A single light that moves, never one
  * that hides: the light count stays constant, so no shader ever recompiles mid-scroll.
  */
-const ROOF_LIGHT = [0.2, RAIL_FROM] as const
+const ROOF_LIGHT = [0.17, 0.405] as const
 
 function FloorKey() {
   const key = useRef<THREE.PointLight>(null)
@@ -481,9 +499,10 @@ function FloorKey() {
     // on the rooftop (the cabin is not on the rail) it lights the trio's backs from above the camera; in the
     // penthouse it parks far below, out of reach: behind the MD it would put a hot spot on his chrome
     if (towerState.t > ROOF_LIGHT[0] && towerState.t < ROOF_LIGHT[1]) key.current?.position.set(-9.5, 576, 13)
-    else key.current?.position.set(3.5, y > 470 ? -100 : y + 2.5, v.size / 2 - 0.8)
+    // on a floor: in front of its Vale, on the cabin's side (FLOOR_VALE: x ≈ 10, 2 m in from the glass)
+    else key.current?.position.set(8, y > 470 ? -100 : y + 3.1, v.size / 2 - 0.4)
   })
-  return <pointLight ref={key} color={color} intensity={24} distance={12} decay={2} position={[3.5, FLOOR_Y['01'] + 3.2, 24]} />
+  return <pointLight ref={key} color={color} intensity={6} distance={12} decay={2} position={[9.6, FLOOR_Y['01'] + 3.2, 24]} />
 }
 
 /**

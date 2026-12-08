@@ -10,9 +10,11 @@
  *    can't cut a corner through the crown's portal, a railing or a facade (check-camera simulates descents of
  *    2.5 to 25 s through this whole chain; every leash up to 3 m passes, 2 keeps a margin).
  */
-export const LENIS_LERP = 0.095
-export const TOWER_T_DAMP = 8.5
-export const CAM_DAMP = 7.5
+/** Lenis's wheel gain: a macOS flick glides a few floors' worth, never the whole tower. */
+export const WHEEL_MULTIPLIER = 0.62
+export const LENIS_LERP = 0.11
+export const TOWER_T_DAMP = 9.5
+export const CAM_DAMP = 9.5
 export const CAM_LEASH = 2
 
 /** THREE.MathUtils.damp: x eased toward `goal` at rate `lambda` over `dt` seconds, whatever the frame rate. */

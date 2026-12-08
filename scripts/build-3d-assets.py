@@ -883,14 +883,22 @@ def build_cabin():
     for s in (-1, 1):
         link(finish(box(f"mullS{s}", (s * W / 2, H / 2, 0.2), (0.035, H - 0.1, 0.035)), subsurf=0, bevel=0.006), "chrome")
     link(finish(box("transom", (0, 0.42, D / 2), (W, 0.035, 0.035)), subsurf=0, bevel=0.006), "chrome")
-    # back wall (toward the rail): dark glass with a control panel
-    link(finish(box("back", (0, H / 2, -D / 2 + 0.03), (W, H, 0.06)), subsurf=0, bevel=0.01), "panel")
+    # back wall (toward the rail): dark glass with a control panel, and the landing door (x −1.46 … −0.25,
+    # 2.3 m high), open: the camera boards here from the corridor in front of the crown (towerCamera CABIN_DOOR)
+    DX0, DX1, DH = -1.46, -0.25, 2.3
+    link(finish(box("back", ((DX1 + W / 2) / 2, H / 2, -D / 2 + 0.03), (W / 2 - DX1, H, 0.06)), subsurf=0, bevel=0.01), "panel")
+    link(finish(box("backT", ((DX0 + DX1) / 2, (DH + H) / 2, -D / 2 + 0.03), (DX1 - DX0, H - DH, 0.06)), subsurf=0, bevel=0.01), "panel")
+    for x in (DX0, DX1):
+        link(finish(box(f"jamb{x}", (x, DH / 2, -D / 2 + 0.03), (0.045, DH, 0.09)), subsurf=0, bevel=0.008), "chrome")
+    link(finish(box("lintel", ((DX0 + DX1) / 2, DH, -D / 2 + 0.03), (DX1 - DX0 + 0.045, 0.045, 0.09)), subsurf=0, bevel=0.008), "chrome")
+    link(finish(box("threshold", ((DX0 + DX1) / 2, 0.13, -D / 2 + 0.03), (DX1 - DX0, 0.012, 0.12)), subsurf=0, bevel=0.003), "chrome")
     link(finish(box("controls", (W / 2 - 0.45, 1.25, -D / 2 + 0.08), (0.3, 0.46, 0.03)), subsurf=0, bevel=0.008), "chrome")
     # the floor indicator above the controls (lit strip) and the call buttons
     link(finish(box("indicator", (W / 2 - 0.45, 1.62, -D / 2 + 0.09), (0.24, 0.05, 0.01)), subsurf=0), "led")
     for k in range(4):
         link(finish(loft(f"btn{k}", [(W / 2 - 0.45, 1.13 + k * 0.08, -D / 2 + 0.095), (W / 2 - 0.45, 1.13 + k * 0.08, -D / 2 + 0.105)], [0.017, 0.017], seg=14), subsurf=0), "panel")
-    link(finish(box("arm", (0, H / 2, -D / 2 - 0.45), (0.3, H * 0.7, 0.9)), subsurf=0, bevel=0.02), "chrome")
+    # the arm to the rail, right of the door
+    link(finish(box("arm", (0.1, H / 2, -D / 2 - 0.45), (0.3, H * 0.7, 0.9)), subsurf=0, bevel=0.02), "chrome")
     export(os.path.join(OUT, "elevator-cabin.glb"))
 
 

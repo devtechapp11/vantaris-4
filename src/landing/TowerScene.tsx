@@ -4,6 +4,7 @@ import { Environment, Lightformer } from '@react-three/drei'
 import { Bloom, EffectComposer, ToneMapping } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
 import * as THREE from 'three'
+import { acceleratedRaycast } from 'three-mesh-bvh'
 import {
   createBuildingGeometry, createBuildingMaterial, createSkyGeometry, createSkyMaterial, createWaterMaterial,
   hazeColor, LIGHT, readCityPalette, readGoldenPalette, readTokenColor, SUN_DIR,
@@ -12,7 +13,7 @@ import {
   createTrafficMaterial,
 } from './cityMaterials'
 import { BANK, buildCity, buildFarBank, FAMILIES } from './cityLayout'
-import { followCamera, parallaxReach, rooftopShake, sampleCamera, type CameraSample } from './towerCamera'
+import { CABIN_AT, followCamera, parallaxReach, rooftopShake, sampleCamera, type CameraSample } from './towerCamera'
 import { CAM_DAMP, CAM_LEASH, damp } from './towerFeel'
 import { towerState } from './towerTimeline'
 import { preloadVales } from './ValeFigure'
@@ -41,7 +42,7 @@ const UP = new THREE.Vector3(0, 1, 0)
 
 function CameraDriver({ reduced, snap }: { reduced: boolean; snap: boolean }) {
   const { camera, size } = useThree()
-  const sample = useMemo<CameraSample>(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, onRail: false, cabinY: 0 }), [])
+  const sample = useMemo<CameraSample>(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, onRail: false, cabinY: 0, leash: CAM_LEASH }), [])
   // what the frame shows: the sample, damped (CAM_DAMP) and leashed to it (towerFeel.ts). A capture snaps.
   const eased = useMemo(() => ({ pos: new THREE.Vector3(), target: new THREE.Vector3(), cabinY: 0, primed: false }), [])
   useFrame((state, dt) => {
@@ -56,10 +57,13 @@ function CameraDriver({ reduced, snap }: { reduced: boolean; snap: boolean }) {
       eased.cabinY = sample.cabinY
       eased.primed = true
     } else {
-      followCamera(eased.pos, sample.pos, d)
-      followCamera(eased.target, sample.target, d, CAM_LEASH * 3)
-      // the panoramic cabin: the same damp and the same leash as the camera, so it rides level with it
-      eased.cabinY = THREE.MathUtils.clamp(damp(eased.cabinY, sample.cabinY, CAM_DAMP, d), sample.cabinY - CAM_LEASH, sample.cabinY + CAM_LEASH)
+      followCamera(eased.pos, sample.pos, d, sample.leash)
+      followCamera(eased.target, sample.target, d, sample.leash * 3)
+      // the panoramic cabin: on the rail the camera rides inside it, so the cabin follows the camera exactly
+      // (never the reverse: a lagging cabin would put its glass through the lens); parked, it eases to its stop
+      eased.cabinY = sample.onRail
+        ? eased.pos.y - (sample.pos.y - sample.cabinY)
+        : THREE.MathUtils.clamp(damp(eased.cabinY, sample.cabinY, CAM_DAMP, d), sample.cabinY - CAM_LEASH, sample.cabinY + CAM_LEASH)
     }
     // the cursor: damped here, once per frame, for the parallax and the Vales' heads
     const p = towerPointer
@@ -72,7 +76,8 @@ function CameraDriver({ reduced, snap }: { reduced: boolean; snap: boolean }) {
       _dir.divideScalar(dist)
       _right.crossVectors(_dir, UP).normalize()
       _up.crossVectors(_right, _dir)
-      const reach = parallaxReach(dist)
+      // in the cabin (and through its door) the camera has a metre of room at most
+      const reach = parallaxReach(dist) * (sample.onRail || Math.abs(eased.pos.x - CABIN_AT.x) < 2.2 && eased.pos.z > 24 && eased.pos.z < CABIN_AT.z + 1.6 ? 0.12 : 1)
       cam.position.addScaledVector(_right, p.sx * reach).addScaledVector(_up, p.sy * reach * 0.45)
     }
     cam.lookAt(eased.target)
@@ -83,7 +88,7 @@ function CameraDriver({ reduced, snap }: { reduced: boolean; snap: boolean }) {
     }
     // Lens shifts (positions unchanged): the penthouse puts the MD on the left of a wide screen; on narrower
     // screens the floors ride high in the frame, above the bottom sheet.
-    const k = THREE.MathUtils.smoothstep(t, 0.83, 0.86)
+    const k = THREE.MathUtils.smoothstep(t, 0.825, 0.855)
     const wide = aspect >= 1.5
     const offX = wide ? size.width * 0.27 * k : 0
     const offY = wide ? 0 : size.height * (sample.onRail ? 0.24 : 0)
@@ -109,10 +114,22 @@ function CameraDriver({ reduced, snap }: { reduced: boolean; snap: boolean }) {
  * camera; on a hit, the Midas touch spreads from that point and a crystal note plays (when the sound is on).
  * Never steals an event from the interface: clicks on buttons, links, fields and glass cards are left alone.
  */
+// meshes with a bounds tree (the Vales, ValeFigure) are tested through it; the others as before
+THREE.Mesh.prototype.raycast = acceleratedRaycast
+
 function PointerInput() {
   const { camera, gl } = useThree()
   useEffect(() => {
-    const ray = new THREE.Raycaster()
+    const ray = new THREE.Raycaster() as THREE.Raycaster & { firstHitOnly?: boolean }
+    ray.firstHitOnly = true
+    const hits: THREE.Intersection[] = []
+    const valeAt = () => {
+      ray.setFromCamera(ndc, camera)
+      hits.length = 0
+      for (const o of valeTargets) if (o.visible) ray.intersectObject(o, true, hits)
+      hits.sort((a, b) => a.distance - b.distance)
+      return hits[0]
+    }
     const ndc = new THREE.Vector2()
     const toNdc = (e: PointerEvent | MouseEvent) => {
       const r = gl.domElement.getBoundingClientRect()
@@ -125,15 +142,27 @@ function PointerInput() {
       towerPointer.x = THREE.MathUtils.clamp(ndc.x, -1, 1)
       towerPointer.y = THREE.MathUtils.clamp(ndc.y, -1, 1)
       towerPointer.has = true
+      // a Vale under the cursor answers a click (the Midas touch): the cursor says so. One ray per 40 ms at most.
+      const now = performance.now()
+      if (now - lastHover > 40) {
+        lastHover = now
+        const over = !(e.target as Element | null)?.closest?.('button, a, .glass, .tw-floor, .tw-ph, .tw-nav') && Boolean(valeAt())
+        if (over !== hovering) {
+          hovering = over
+          document.documentElement.classList.toggle('tw-over-vale', over)
+        }
+      }
     }
+    let lastHover = 0
+    let hovering = false
     const leave = () => {
       towerPointer.has = false
     }
     const click = (e: MouseEvent) => {
       const el = e.target as Element | null
       if (el?.closest('button, a, input, select, textarea, label, [role="button"], .glass, .tw-floor, .tw-ph, .tw-nav')) return
-      ray.setFromCamera(toNdc(e), camera)
-      const hit = ray.intersectObjects([...valeTargets].filter((o) => o.visible), true)[0]
+      toNdc(e)
+      const hit = valeAt()
       if (hit) touchVale(hit.point)
     }
     addEventListener('pointermove', move, { passive: true })
@@ -144,6 +173,7 @@ function PointerInput() {
       document.documentElement.removeEventListener('pointerleave', leave)
       removeEventListener('click', click)
       towerPointer.has = false
+      document.documentElement.classList.remove('tw-over-vale')
     }
   }, [camera, gl])
   return null
@@ -706,6 +736,9 @@ function TowerScene({ mode, monitor = true, lowPower, reduced, onReady, onPoster
           <TowerWithSky reduced={reduced || capture} lowPower={lowPower} />
           {/* one light bloom; the tone mapping merges into the same pass (without it the composer's output is linear) */}
           <EffectComposer multisampling={lowPower ? 0 : 4}>
+            {/* no screen-space AO: n8ao (half resolution, "performance") cost a frame in five on a Retina MacBook
+                (scripts/check-trackpad.mjs: 304 frames over 32 ms). Contact shadows and the soft shadow map ground
+                the figures instead */}
             {bloom && <Bloom luminanceThreshold={1.15} intensity={0.7} mipmapBlur radius={0.65} />}
             <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
           </EffectComposer>

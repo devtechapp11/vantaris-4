@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { transform } from 'esbuild';
 
 // Vite 8 transforms app code with Oxc, so `esbuild.drop` alone misses the
@@ -73,7 +74,13 @@ export default defineConfig(({ mode, command }) => {
     base,
     // /dev/* sign-off pages: in dev, local builds and Vercel previews, never in
     // a Vercel production deployment (the routes and their chunks drop out).
-    define: { __DEV_PAGES__: JSON.stringify(process.env.VERCEL_ENV !== 'production') },
+    // Optional sculpts dropped in later (Tripo3D, Mixamo…): public/models/override-<name>.glb replaces
+    // vale-<name>.glb for that figure (the app's Vale head still sits on its neck). Listed at build time, since a
+    // missing file is answered by the SPA rewrite, not a 404.
+    define: {
+      __DEV_PAGES__: JSON.stringify(process.env.VERCEL_ENV !== 'production'),
+      __VALE_OVERRIDES__: JSON.stringify(readdirSync('public/models').filter((f) => /^override-[\w-]+\.glb$/.test(f))),
+    },
     resolve: {
       alias: {
         '@api-impl': fileURLToPath(new URL(mode === 'demo' ? './src/lib/api/demo.js' : './src/lib/api/real.js', import.meta.url)),

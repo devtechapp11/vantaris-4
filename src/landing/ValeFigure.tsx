@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { readTokenColor } from './cityMaterials'
 import { towerState } from './towerTimeline'
 import { towerPointer, valeTargets } from './towerLive'
+import { computeBoundsTree } from 'three-mesh-bvh'
 import { makeValeBody, makeValeMaterial, type ValeUniforms } from '../vale/valeShape'
 import { applyMidas } from '../vale/midas'
 
@@ -28,7 +29,14 @@ import { applyMidas } from '../vale/midas'
 export type Desk = 'analyst' | 'associate' | 'vp' | 'md'
 export type Pose = 'stand' | 'rooftop' | 'penthouse'
 
-const url = (desk: Desk, pose: Pose) => `/models/${desk === 'md' ? `vale-md-${pose === 'rooftop' ? 'rooftop' : 'penthouse'}` : `vale-${desk}`}.glb`
+const OVERRIDES = new Set(typeof __VALE_OVERRIDES__ === 'undefined' ? [] : __VALE_OVERRIDES__)
+/** vale-<name>.glb, or public/models/override-<name>.glb when one was there at build time (vite.config). */
+const url = (desk: Desk, pose: Pose) => {
+  const name = desk === 'md' ? `md-${pose === 'rooftop' ? 'rooftop' : 'penthouse'}` : desk
+  return OVERRIDES.has(`override-${name}.glb`) ? `/models/override-${name}.glb` : `/models/vale-${name}.glb`
+}
+/** The material names our own sculpts carry (scripts/build-3d-assets.py); an override keeps any other material. */
+const OWN_MATERIALS = new Set(['chrome', 'steel', 'dark', 'light', 'screen', 'shirt', 'jacket', 'vest', 'trousers', 'tie'])
 export const VALE_MODELS = (['analyst', 'associate', 'vp'] as const).map((d) => url(d, 'stand')).concat([url('md', 'rooftop'), url('md', 'penthouse')])
 export const preloadVales = () => VALE_MODELS.forEach((u) => useGLTF.preload(u, false, false))
 
@@ -40,7 +48,8 @@ const CLOTH: Record<Desk, { shirt: string; jacket: string; trousers: string }> =
 }
 
 /**
- * Cloth, by weave. A fine textile relief in world space (no UVs needed): a twill for wool and fleece, a basket
+ * Cloth, by weave. Wool and fleece: a real wool normal map (below), plus a fine twill. A fine textile relief in
+ * world space (no UVs needed): a twill for wool and fleece, a basket
  * weave for Oxford cotton, a satin rib for the silk tie, faded out by its own screen footprint (fwidth), so it
  * reads up close and averages into the roughness at a distance, as a mipmapped normal map would: never a moiré.
  */
@@ -51,24 +60,60 @@ const WEAVE: Record<Weave, { period: number; depth: number; mottle: number }> = 
   oxford: { period: 0.0032, depth: 0.22, mottle: 0.02 },
   silk: { period: 0.0026, depth: 0.12, mottle: 0.0 },
 }
+/** Wool suiting (Poly Haven's « Caban », CC0): its normal map, read in world space on three planes (triplanar,
+ *  whiteout blend), so the lofted bodies need no UVs. One tile per 14 cm of cloth; mipmapped, so it averages
+ *  into the cloth's roughness at a distance instead of shimmering. */
+const WOOL_TILE = 0.14
+let woolMap: THREE.Texture | null = null
+function wool() {
+  woolMap ??= new THREE.TextureLoader().load('/textures/pbr/wool-normal.webp', (t) => {
+    t.needsUpdate = true
+  })
+  woolMap.wrapS = woolMap.wrapT = THREE.RepeatWrapping
+  woolMap.anisotropy = 4
+  return woolMap
+}
+const TRIPLANAR_WOOL = /* glsl */ `
+{
+  vec3 Nw = inverseTransformDirection(normal, viewMatrix);
+  vec3 bl = pow(abs(Nw), vec3(4.0));
+  bl /= dot(bl, vec3(1.0));
+  vec3 p = vWeaveP / ${WOOL_TILE.toFixed(3)};
+  vec3 tx = texture2D(uWool, p.zy).xyz * 2.0 - 1.0;
+  vec3 ty = texture2D(uWool, p.xz).xyz * 2.0 - 1.0;
+  vec3 tz = texture2D(uWool, p.xy).xyz * 2.0 - 1.0;
+  tx = vec3(tx.xy + Nw.zy, abs(tx.z) * Nw.x);
+  ty = vec3(ty.xy + Nw.xz, abs(ty.z) * Nw.y);
+  tz = vec3(tz.xy + Nw.xy, abs(tz.z) * Nw.z);
+  vec3 Nt = normalize(tx.zyx * bl.x + ty.xzy * bl.y + tz.xyz * bl.z);
+  normal = normalize((viewMatrix * vec4(normalize(mix(Nw, Nt, uWoolK)), 0.0)).xyz);
+}`
+
 function weave(mat: THREE.MeshPhysicalMaterial, kind: Weave) {
   const w = WEAVE[kind]
+  const woven = kind === 'wool' || kind === 'fleece'
   const pattern = kind === 'oxford'
     ? 'sin(6.2832 * p.x / P) * sin(6.2832 * p.y / P) + 0.6 * sin(6.2832 * p.z / P) * sin(6.2832 * p.y / P)'
     : kind === 'silk' ? 'sin(6.2832 * (p.y * 2.0 + p.x) / P)' : 'sin(6.2832 * (p.x + p.y) / P) + 0.7 * sin(6.2832 * (p.z - p.y) / P)'
   mat.onBeforeCompile = (shader) => {
+    if (woven) {
+      shader.uniforms.uWool = { value: wool() }
+      shader.uniforms.uWoolK = { value: kind === 'fleece' ? 0.9 : 0.65 }
+    }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWeaveP;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvWeaveP = (modelMatrix * vec4(transformed, 1.0)).xyz;')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vWeaveP;
+${woven ? 'uniform sampler2D uWool;\nuniform float uWoolK;' : ''}
 float weaveH(vec3 p) { const float P = ${w.period.toFixed(5)}; return ${pattern}; }
 // a soft, low-frequency mottle (yarn dyed unevenly over a few centimetres), smooth: no cells, no seams
 float weaveN(vec3 p) { return 0.5 + 0.25 * sin(p.x * 41.0 + sin(p.y * 23.0)) + 0.25 * sin(p.z * 37.0 + p.y * 19.0); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 diffuseColor.rgb *= 1.0 + ${w.mottle.toFixed(3)} * (weaveN(vWeaveP) - 0.5);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+${woven ? TRIPLANAR_WOOL : ''}
 {
   // three's derivative bump (perturbNormalArb), in view space; the relief is gone before a period shrinks to
   // 2.5 px (below Nyquist it would shimmer)
@@ -148,7 +193,7 @@ const AO_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
 let headGeometry: THREE.BufferGeometry | null = null
 const head = () => (headGeometry ??= makeValeBody('low'))
 
-type Part = { name: string; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }
+type Part = { name: string; own: THREE.Material; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }
 
 type Props = {
   desk: Desk
@@ -184,7 +229,7 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
     scene.updateMatrixWorld(true)
     scene.traverse((o) => {
       const mesh = o as THREE.Mesh
-      if (mesh.isMesh) out.push({ name: (mesh.material as THREE.Material).name || mesh.name, geometry: mesh.geometry, matrix: mesh.matrixWorld.clone() })
+      if (mesh.isMesh) out.push({ name: (mesh.material as THREE.Material).name || mesh.name, own: mesh.material as THREE.Material, geometry: mesh.geometry, matrix: mesh.matrixWorld.clone() })
     })
     return out
   }, [scene])
@@ -217,7 +262,16 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
     const r = root.current
     if (!r || !touchable) return undefined
     valeTargets.add(r)
+    // a bounding volume hierarchy per mesh, built when the page is idle: the cursor's ray (TowerScene) then tests
+    // a few dozen boxes instead of every triangle of the figure
+    const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 200))
+    const cancel = window.cancelIdleCallback ?? window.clearTimeout
+    const h = idle(() => r.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry as (THREE.BufferGeometry & { boundsTree?: unknown }) | undefined
+      if ((o as THREE.Mesh).isMesh && g && !g.boundsTree) computeBoundsTree.call(g)
+    }))
     return () => {
+      cancel(h)
       valeTargets.delete(r)
     }
   }, [touchable])
@@ -295,7 +349,7 @@ export default function ValeFigure({ desk, pose = 'stand', eyes, reduced, range 
     <group ref={root} {...group}>
       <group ref={body}>
         {parts.map((p, i) => (
-          <mesh key={i} geometry={p.geometry} material={pick(p.name)} matrix={p.matrix} matrixAutoUpdate={false} castShadow={shadow} />
+          <mesh key={i} geometry={p.geometry} material={OWN_MATERIALS.has(p.name) ? pick(p.name) : p.own} matrix={p.matrix} matrixAutoUpdate={false} castShadow={shadow} />
         ))}
         <group ref={neck} position={[0, HEAD.pivot, 0]}>
           <mesh geometry={head()} material={headMat} position={[0, HEAD.y - HEAD.pivot, HEAD.z]} scale={HEAD.scale} castShadow={shadow} />

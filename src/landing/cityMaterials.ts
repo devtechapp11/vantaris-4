@@ -76,6 +76,11 @@ uniform vec3 uZenith;
 uniform vec3 uGlow;
 uniform vec3 uSunKey;
 uniform vec3 uGround;
+// Henyey-Greenstein phase (per steradian): the share of light scattered at cos θ = mu by particles of anisotropy g.
+float hgPhase(float mu, float g) {
+  float g2 = g * g;
+  return (1.0 - g2) / (12.5664 * pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5));
+}
 // Golden hour in direction d (unit), without the sun's disc. Toward the sun the horizon band is gold and
 // thick; away from it, copper melting into lilac haze. Above: the haze gives way to a luminous dusk blue, then
 // the zenith. Under the horizon: the haze darkens into the ground colour (never black).
@@ -90,9 +95,14 @@ vec3 skyColor(vec3 d) {
   vec3 c = mix(band, mix(uHaze, uWarm, 0.3 * warmSide), smoothstep(0.0, bh, h));
   c = mix(c, uHigh * 1.45, smoothstep(bh * 0.8, 0.34, h));
   c = mix(c, uZenith * 1.35, smoothstep(0.34, 0.9, h));
-  float toSun = max(dot(d, s), 0.0);
-  c += uGold * pow(toSun, 5.0) * 0.42 * (1.0 - smoothstep(0.0, 0.55, h));
-  c += uGlow * pow(toSun, 42.0) * 0.85;
+  // single scattering, the phase functions of glsl-atmosphere (wwwtyro, public domain): Rayleigh brightens the
+  // sky a little toward and away from the sun; Mie (Henyey-Greenstein) makes the forward-scattered halo, a broad
+  // golden one in the haze near the horizon (g 0.65) and a tight aureole around the disc (g 0.85)
+  float mu = dot(d, s);
+  float rayleigh = 0.75 * (1.0 + mu * mu);
+  c *= mix(0.94, 1.06, rayleigh - 0.75);
+  c += uGold * hgPhase(mu, 0.65) * 0.4 * (1.0 - smoothstep(0.0, 0.55, h));
+  c += uGlow * hgPhase(mu, 0.85) * 0.13;
   if (d.y < 0.0) c = mix(band * 0.9, mix(uGround * 2.2, uHaze * 0.35, 0.4), smoothstep(0.0, -0.35, d.y));
   return c;
 }

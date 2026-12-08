@@ -1,5 +1,7 @@
 /** Build flag: the /dev/* pages exist (false in a Vercel production build). */
 declare const __DEV_PAGES__: boolean;
+/** Build-time list of public/models/override-*.glb (file names): optional replacement sculpts for the Vales. */
+declare const __VALE_OVERRIDES__: string[];
 
 /** /dev/tower?capture=1 sets this once the shaders are compiled and three frames have rendered. */
 interface Window {

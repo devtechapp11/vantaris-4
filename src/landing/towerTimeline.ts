@@ -8,24 +8,26 @@ gsap.registerPlugin(ScrollTrigger)
 /**
  * The landing's master timeline: one source of truth for the camera (towerCamera.ts reads `towerState` in
  * useFrame), the crash zoom, the elevator, the split-flap and the DOM. Positions 0–1 are scroll fractions.
- * Act 1 in two beats: `skyline` (the hook, no title), then `reveal` (the manifesto).
+ * Four acts: the skyline (`skyline`, the hook with no title; `reveal`, the manifesto; `dive`), the rooftop, the
+ * elevator (`elevator` while the cabin moves, then a stop on each trading floor), the penthouse.
  * The light does not follow the scroll: golden hour holds from the first frame to the penthouse.
  */
 export const ACTS = [
   { id: 'skyline', at: 0.0, act: 1, floor: null },
-  { id: 'reveal', at: 0.06, act: 1, floor: null },
-  { id: 'dive', at: 0.12, act: 2, floor: null },
-  { id: 'rooftop', at: 0.24, act: 3, floor: 'MD' },
-  { id: 'analyst', at: 0.36, act: 4, floor: '01' },
-  { id: 'associate', at: 0.52, act: 5, floor: '02' },
-  { id: 'vp', at: 0.68, act: 6, floor: '03' },
-  { id: 'penthouse', at: 0.826, act: 7, floor: 'MD' }, // the camera is through the penthouse door
+  { id: 'reveal', at: 0.035, act: 1, floor: null },
+  { id: 'dive', at: 0.095, act: 1, floor: null },
+  { id: 'rooftop', at: 0.18, act: 2, floor: 'MD' },
+  { id: 'elevator', at: 0.39, act: 3, floor: null },  // the camera leaves the trio for the cabin
+  { id: 'analyst', at: 0.465, act: 3, floor: '01' },
+  { id: 'associate', at: 0.575, act: 3, floor: '02' },
+  { id: 'vp', at: 0.68, act: 3, floor: '03' },
+  { id: 'penthouse', at: 0.82, act: 4, floor: 'MD' }, // the camera is through the penthouse door
 ] as const satisfies readonly { id: string; at: number; act: number; floor: Floor | null }[]
 
 export type ActId = (typeof ACTS)[number]['id']
 
 /** The crash zoom fires when the scroll crosses this point (during the dive). */
-export const CRASH_AT = 0.1
+export const CRASH_AT = 0.085
 
 export const towerState = {
   targetT: 0,         // the scroll's raw progress 0–1, written by ScrollTrigger (the finger's intent)
