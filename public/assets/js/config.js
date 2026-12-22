@@ -12,8 +12,8 @@ export const CHAPTERS = [
 ];
 
 export const SOURCES = {
-  skyline:  { desktop: V + 'plan-01-skyline.mp4',  mobile: V + 'plan-01-skyline-mobile.mp4' },
-  loop:     { desktop: V + 'plan-01-loop.mp4',     mobile: V + 'plan-01-loop-mobile.mp4' },
+  skyline:  { desktop: V + 'plan-01-skyline.mp4?v=2',  mobile: V + 'plan-01-skyline-mobile.mp4' },
+  loop:     { desktop: V + 'plan-01-loop.mp4?v=2',     mobile: V + 'plan-01-loop-mobile.mp4' },
   approach: { desktop: V + 'plan-02-approach.mp4', mobile: V + 'plan-02-approach-mobile.mp4' },
   lift:     { desktop: V + 'plan-03-lift.mp4',     mobile: V + 'plan-03-lift-mobile.mp4' },
   suite:    { desktop: V + 'plan-04-suite.mp4',    mobile: V + 'plan-04-suite-mobile.mp4' },

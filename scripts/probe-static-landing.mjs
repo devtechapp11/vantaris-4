@@ -161,7 +161,7 @@ for (const view of Object.keys(VIEWS)) {
   // The app scrolls natively there: a wheel moves the page by exactly what the wheel asks, nothing replays.
   report.views[view].errors = errors.filter((e) => !/favicon/.test(e))
   check(view, 'no console errors', report.views[view].errors.length === 0, report.views[view].errors)
-  report.views[view].videoRequests = [...new Set(requests.filter((u) => u.endsWith('.mp4')).map((u) => u.split('/').pop()))]
+  report.views[view].videoRequests = [...new Set(requests.filter((u) => /\.mp4(\?|$)/.test(u)).map((u) => u.split('/').pop()))]
   check(view, view === 'm390' ? 'phone clips used' : 'desktop clips used', report.views[view].videoRequests.every((f) => view === 'm390' ? f.includes('-mobile') : !f.includes('-mobile')), report.views[view].videoRequests)
   await ctx.close()
 }
@@ -179,7 +179,7 @@ for (const view of Object.keys(VIEWS)) {
     shots.push({ p, floor: s.floor, posters: s.posters, finale: s.finale })
     await page.screenshot({ path: `${out}/${key}-p${String(p).replace('.', '_')}.png` })
   }
-  const mp4 = requests.filter((u) => u.endsWith('.mp4'))
+  const mp4 = requests.filter((u) => /\.mp4(\?|$)/.test(u))
   check(key, 'no video downloaded', mp4.length === 0, mp4)
   check(key, 'posters carry each step, finale reached', shots.at(-1).finale && shots.some((s) => s.posters.lift === '1'), shots)
   check(key, 'no console errors', errors.length === 0, errors)
