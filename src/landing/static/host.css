@@ -1,0 +1,11 @@
+/* The app's base styles stop at the landing's edge (src/styles/base.css): what <body> hands down
+   (colour, line height, font features) and the global svg max-width that squeezes the V in the pill.
+   Scoped to the landing host, so it never reaches an app screen. */
+[data-static-landing] {
+  color: var(--platinum);
+  line-height: normal;
+  font-weight: 400;
+  font-feature-settings: normal;
+  text-rendering: auto;
+}
+[data-static-landing] svg { max-width: none; }

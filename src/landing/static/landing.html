@@ -1,0 +1,59 @@
+<a class="skip" href="#enter">Skip the ascent</a>
+
+<header class="pill">
+  <a class="pill__brand" href="#top" aria-label="VANTARIS, back to the skyline">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 4h3.6L12 16.2 17.4 4H21l-7.4 16h-3.2z" fill="currentColor"/></svg>
+    <span>VANTARIS</span>
+  </a>
+  <span class="pill__rule" aria-hidden="true"></span>
+  <a class="pill__enter" data-enter href="/start">ENTER</a>
+</header>
+
+<main id="top" class="track" data-track>
+  <h1 class="sr">VANTARIS. Don’t study finance. Do finance.</h1>
+
+  <div class="stage" data-stage data-phase="skyline">
+    <div class="layers" aria-hidden="true">
+      <picture class="layer is-on" data-poster="skyline"><source srcset="/assets/posters/plan-01-skyline.webp" type="image/webp"><img src="/assets/posters/plan-01-skyline.jpg" alt="" fetchpriority="high" decoding="async"></picture>
+      <picture class="layer" data-poster="approach"><source srcset="/assets/posters/plan-02-approach.webp" type="image/webp"><img src="/assets/posters/plan-02-approach.jpg" alt="" loading="lazy" decoding="async"></picture>
+      <picture class="layer" data-poster="lift"><source srcset="/assets/posters/plan-03-lift.webp" type="image/webp"><img src="/assets/posters/plan-03-lift.jpg" alt="" loading="lazy" decoding="async"></picture>
+      <picture class="layer" data-poster="suite"><source srcset="/assets/posters/plan-04-suite.webp" type="image/webp"><img src="/assets/posters/plan-04-suite.jpg" alt="" loading="lazy" decoding="async"></picture>
+      <video class="layer" data-video="skyline" muted playsinline autoplay preload="auto" disablepictureinpicture tabindex="-1"></video>
+      <video class="layer" data-video="loop" muted playsinline loop preload="none" disablepictureinpicture tabindex="-1"></video>
+      <video class="layer" data-video="approach" muted playsinline preload="none" disablepictureinpicture tabindex="-1"></video>
+      <video class="layer" data-video="lift" muted playsinline preload="none" disablepictureinpicture tabindex="-1"></video>
+      <video class="layer" data-video="suite" muted playsinline preload="none" disablepictureinpicture tabindex="-1"></video>
+    </div>
+    <div class="scrim" aria-hidden="true"></div>
+
+    <ol class="floors-copy">
+      <li data-copy="01"><b>01</b><span><strong>Analyst</strong>Read the company before you price it.</span></li>
+      <li data-copy="02"><b>02</b><span><strong>Associate</strong>Build the model, then defend it.</span></li>
+      <li data-copy="03"><b>03</b><span><strong>Vice President</strong>Run the deal from first call to close.</span></li>
+    </ol>
+
+    <section class="finale" id="enter" data-finale aria-labelledby="finale-title">
+      <h2 id="finale-title"><span>Don’t study finance.</span> <span>Do finance.</span></h2>
+      <a class="finale__cta" data-enter href="/start">Enter Vantaris</a>
+    </section>
+
+    <div class="hud">
+      <p class="hud__place"><span>VANTARIS TOWER</span><i aria-hidden="true">/</i><span>GOLDEN HOUR</span></p>
+      <button class="hud__sound" type="button" data-sound aria-pressed="false">
+        <svg viewBox="0 0 20 12" width="20" height="12" aria-hidden="true"><path d="M1 6v0M5.5 6v0M10 6v0M14.5 6v0M19 6v0"/></svg>
+        <span data-sound-label>SOUND ON</span>
+      </button>
+      <nav class="hud__ascend" aria-label="Floors">
+        <p data-hint>SCROLL TO ASCEND</p>
+        <div class="floors">
+          <button type="button" data-floor="01" aria-label="Floor 01, Analyst">01</button>
+          <button type="button" data-floor="02" aria-label="Floor 02, Associate">02</button>
+          <button type="button" data-floor="03" aria-label="Floor 03, Vice President">03</button>
+          <button type="button" data-floor="MD" aria-label="Top floor, Managing Director">MD</button>
+          <span class="floors__line" aria-hidden="true"></span>
+        </div>
+      </nav>
+    </div>
+  </div>
+</main>
+<audio data-ambient src="/assets/audio/vantaris-ambient.m4a" loop preload="none"></audio>
