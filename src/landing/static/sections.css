@@ -49,3 +49,58 @@
   [data-static-landing] .lp-step--3 .lp-step__media { width: 76%; }
   [data-static-landing] .lp-step--4 .lp-step__media { aspect-ratio: 4 / 3; }
 }
+
+/* ---------- Pricing ---------- */
+[data-static-landing] .lp-head--pricing { display: grid; grid-template-columns: 1fr auto; align-items: end; column-gap: 32px; }
+[data-static-landing] .lp-head--pricing .lp-sub { grid-column: 1; }
+[data-static-landing] .lp-toggle { grid-column: 2; grid-row: 1 / span 2; display: inline-flex; padding: 4px; border-radius: 26px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--platinum) 22%, transparent); }
+[data-static-landing] .lp-toggle__opt { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 20px; border-radius: 22px; font-size: 16px; letter-spacing: .02em; color: var(--aluminium); transition: background .3s var(--ease), color .3s var(--ease); }
+[data-static-landing] .lp-toggle__opt[aria-checked="true"] { background: var(--platinum); color: var(--obsidian); }
+[data-static-landing] .lp-toggle__save { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
+[data-static-landing] .lp-plans { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid color-mix(in srgb, var(--platinum) 14%, transparent); }
+[data-static-landing] .lp-plan { display: flex; flex-direction: column; padding: 36px clamp(20px, 2.4vw, 36px) 40px; min-height: 440px; }
+[data-static-landing] .lp-plan + .lp-plan { border-left: 1px solid color-mix(in srgb, var(--platinum) 14%, transparent); }
+[data-static-landing] .lp-plan__name { font-family: "Newsreader", Georgia, serif; font-weight: 350; font-size: 36px; line-height: 1.05; letter-spacing: -.02em; }
+[data-static-landing] .lp-plan__tag { margin-top: 6px; color: var(--aluminium); }
+/* Both amounts share one grid cell: switching never moves the layout */
+[data-static-landing] .lp-plan__price { display: grid; margin-top: 28px; font-variant-numeric: tabular-nums; }
+[data-static-landing] .lp-plan__amount { grid-area: 1 / 1; white-space: nowrap; }
+[data-static-landing] .lp-plan__amount[data-on="false"] { visibility: hidden; }
+[data-static-landing] .lp-plan__amount b { font-weight: 300; font-size: clamp(36px, 3.4vw, 48px); letter-spacing: -.02em; }
+[data-static-landing] .lp-plan__amount span { color: var(--aluminium); }
+[data-static-landing] .lp-plan__features { list-style: none; margin: 24px 0 32px; display: grid; gap: 10px; }
+[data-static-landing] .lp-plan__features li { padding-left: 18px; position: relative; }
+[data-static-landing] .lp-plan__features li::before { content: ""; position: absolute; left: 0; top: .78em; width: 8px; height: 1px; background: var(--aluminium); }
+[data-static-landing] .lp-plan .lp-btn { margin-top: auto; align-self: flex-start; }
+[data-static-landing] .lp-plan--wait { min-height: 440px; }
+[data-static-landing] .lp-note { padding: 20px 0 0; color: var(--aluminium); }
+
+[data-static-landing] .lp-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 28px; border-radius: 24px; background: var(--platinum); color: var(--obsidian); font-size: 16px; font-weight: 500; letter-spacing: .04em; transition: background .3s var(--ease), color .3s var(--ease); }
+[data-static-landing] .lp-btn:hover { background: var(--white-metal, var(--platinum)); }
+[data-static-landing] .lp-btn--ghost { background: transparent; color: var(--platinum); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--platinum) 40%, transparent); }
+[data-static-landing] .lp-btn--ghost:hover { background: var(--platinum); color: var(--obsidian); }
+
+/* ---------- Footer ---------- */
+[data-static-landing] .lp-foot { padding: clamp(96px, 14vh, 160px) 0 max(28px, env(safe-area-inset-bottom)); }
+[data-static-landing] .lp-foot__cta { display: flex; flex-direction: column; align-items: center; gap: 28px; text-align: center; padding-bottom: clamp(72px, 12vh, 120px); }
+[data-static-landing] .lp-foot__line { font-family: "Newsreader", Georgia, serif; font-weight: 350; font-size: clamp(32px, 4vw, 56px); line-height: 1.05; letter-spacing: -.02em; }
+[data-static-landing] .lp-foot__base { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; padding-top: 24px; border-top: 1px solid color-mix(in srgb, var(--platinum) 14%, transparent); }
+[data-static-landing] .lp-foot__brand { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; letter-spacing: .2em; }
+[data-static-landing] .lp-foot__links { list-style: none; display: flex; flex-wrap: wrap; gap: 0 8px; }
+[data-static-landing] .lp-foot__links a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; color: var(--aluminium); }
+[data-static-landing] .lp-foot__links a:hover { color: var(--platinum); }
+
+@media (max-width: 900px) {
+  [data-static-landing] .lp-head--pricing { grid-template-columns: 1fr; }
+  [data-static-landing] .lp-toggle { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 28px; }
+  [data-static-landing] .lp-plans { grid-template-columns: 1fr; }
+  [data-static-landing] .lp-plan { min-height: 0; padding-inline: 0; }
+  [data-static-landing] .lp-plan + .lp-plan { border-left: 0; border-top: 1px solid color-mix(in srgb, var(--platinum) 14%, transparent); }
+  [data-static-landing] .lp-plan--wait { min-height: 380px; }
+}
+@media (max-width: 400px) {
+  [data-static-landing] .lp-toggle__opt { padding: 0 14px; }
+  [data-static-landing] .lp-foot__base { flex-direction: column; align-items: flex-start; }
+  [data-static-landing] .lp-foot__links { margin-left: -8px; }
+}
+[data-static-landing] .lp-foot__line span { display: inline-block; }
