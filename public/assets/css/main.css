@@ -38,8 +38,9 @@ video.layer{will-change:opacity;transform:translateZ(0)}
 [data-video=loop]{z-index:1}
 [data-poster=approach],[data-video=approach]{z-index:2}
 [data-poster=lift],[data-video=lift]{z-index:3}
-[data-poster=suite],[data-video=suite]{z-index:4}
-.scrim{z-index:5}
+[data-poster^=office],[data-video^=office]{z-index:4}
+[data-poster=suite],[data-video=suite]{z-index:5}
+.scrim{z-index:6}
 
 .scrim{pointer-events:none;background:
   linear-gradient(to top,rgb(11 12 13/.62),rgb(11 12 13/.22) 16%,transparent 32%),

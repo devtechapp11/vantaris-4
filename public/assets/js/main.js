@@ -1,4 +1,4 @@
-import { ENTER_URL } from './config.js';
+import { ENTER_URL, LOAD_ORDER } from './config.js';
 import { stream, buffer, saveData, reducedMotion } from './loader.js';
 import { createScrub } from './scrub.js';
 import { createHud } from './hud.js';
@@ -17,9 +17,9 @@ const render = createHud({ stage, goTo: (p) => scrub.goTo(p) });
 scrub = createScrub({
   track,
   posters,
-  videos: { approach: videos.approach, lift: videos.lift, suite: videos.suite },
-  onFrame(p, spans) {
-    render(p, spans);
+  videos: Object.fromEntries(LOAD_ORDER.map((id) => [id, videos[id]])),
+  onFrame(p, spans, now, local) {
+    render(p, spans, now, local);
     // The hero is fully covered after the first dissolve: stop decoding it.
     const covered = p > spans[0].to * 0.08;
     for (const id of ['skyline', 'loop']) {
@@ -54,7 +54,7 @@ async function hero() {
 async function start() {
   if (reducedMotion.matches || saveData()) return;           // posters only
   try { await hero(); } catch { /* autoplay refused: the poster stays */ }
-  for (const id of ['approach', 'lift', 'suite']) {          // one at a time, in reading order
+  for (const id of LOAD_ORDER) {          // one at a time, in reading order
     try { await buffer(videos[id], id); scrub.wake(); } catch (e) { console.warn('[vantaris]', e); }
   }
 }
