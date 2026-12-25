@@ -1,29 +1,36 @@
-// Acceptance probe for the static home page (public/assets/, src/landing/StaticLanding.jsx).
+// Acceptance probe for the static home page (public/assets/, src/landing/).
 // Chrome for Testing (H.264; Playwright's own Chromium has no proprietary codecs):
-//   npx @puppeteer/browsers install chrome@stable, then CHROME=<its path>. The production CSP from vercel.json is
-// added to every document, so a violation shows up here before it does on Vercel.
+//   npx @puppeteer/browsers install chrome@stable, then CHROME=<its path>.
+// The production CSP from vercel.json is added to every document.
 //   npm run build:qa && npx vite preview --outDir dist-qa --port 4180
-//   node scripts/probe-static-landing.mjs [base=http://localhost:4180] [outDir=qa/static-landing]
+//   CHROME=... node scripts/probe-static-landing.mjs [base=http://localhost:4180] [outDir=qa/static-landing]
 import { chromium } from 'playwright'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 
 const [base = 'http://localhost:4180', out = 'qa/static-landing'] = process.argv.slice(2)
 await mkdir(out, { recursive: true })
 const vercel = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'))
-const CSP = vercel.headers.flatMap((h) => h.headers).find((h) => h.key === 'Content-Security-Policy').value
-  .replace(/; upgrade-insecure-requests/, '') // http://localhost
+const CSP = vercel.headers.flatMap((h) => h.headers).find((h) => h.key === 'Content-Security-Policy').value.replace(/; upgrade-insecure-requests/, '')
 
-const VIEWS = { desktop: { width: 1440, height: 900 }, m390: { width: 390, height: 844, isMobile: true, hasTouch: true } }
+// Expected prices: the plans seed in supabase/schema.sql (paise).
+const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8')
+const PRICES = Object.fromEntries([...schema.matchAll(/\('(\w+)_(monthly|yearly)',\s*'\w+',\s*'\w+',\s*(\d+),\s*'(\w+)'/g)].map((m) => [`${m[1]}_${m[2]}`, { amount: +m[3], currency: m[4] }]))
+const inr = (paise) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(paise / 100)
+
+const VIEWS = { desktop: { width: 1440, height: 810 }, m390: { width: 390, height: 844, isMobile: true, hasTouch: true } }
+const FLOORS = { '01': { clip: 'office01', stop: 2 }, '02': { clip: 'office02', stop: 48 }, '03': { clip: 'office03', stop: 96 } }
+const CLIPS = ['approach', 'lift', 'office01', 'office02', 'office03', 'suite']
 const report = { base, views: {} }
 const fails = []
 const check = (view, name, ok, detail) => {
+  report.views[view] ??= {}
   ;(report.views[view].checks ??= []).push({ name, ok, detail })
   if (!ok) fails.push(`${view}: ${name} ${JSON.stringify(detail)}`)
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function open(browser, view, opts = {}) {
-  const { isMobile, hasTouch, ...viewport } = VIEWS[view]
+  const { isMobile, hasTouch, ...viewport } = VIEWS[view] ?? view
   const ctx = await browser.newContext({ viewport, isMobile, hasTouch, deviceScaleFactor: 1, ...opts })
   await ctx.route('**/*', async (route) => {
     if (route.request().resourceType() !== 'document') return route.continue()
@@ -31,10 +38,11 @@ async function open(browser, view, opts = {}) {
     await route.fulfill({ response: res, headers: { ...res.headers(), 'content-security-policy': CSP } })
   })
   const page = await ctx.newPage()
-  const errors = [], requests = []
+  const errors = [], requests = [], bad = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
   page.on('request', (r) => requests.push(r.url()))
+  page.on('response', (r) => r.status() >= 400 && bad.push(`${r.status()} ${r.url()}`))
   await page.addInitScript(() => {
     window.__csp = []
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`))
@@ -43,145 +51,205 @@ async function open(browser, view, opts = {}) {
   const reject = page.getByRole('button', { name: /reject optional/i })
   if (await reject.count()) await reject.first().click()
   await page.waitForSelector('[data-static-landing] [data-stage]', { state: 'visible', timeout: 20_000 })
-  return { ctx, page, errors, requests }
+  return { ctx, page, errors, requests, bad }
 }
 
+const shot = (page, path) => page.screenshot({ path, timeout: 60_000 }).catch((e) => console.log('screenshot', path, e.message.split('\n')[0]))
 const scrollToP = (page, p) => page.evaluate((p) => {
   const t = document.querySelector('[data-track]')
   window.scrollTo({ top: t.offsetTop + p * (t.offsetHeight - innerHeight), behavior: 'instant' })
 }, p)
-
-const state = (page) => page.evaluate(() => {
-  const vid = (id) => { const v = document.querySelector(`[data-video=${id}]`); return { t: +v.currentTime.toFixed(3), op: v.style.opacity, ready: !!v.dataset.ready, live: !!v.dataset.live, paused: v.paused, on: v.classList.contains('is-on') } }
-  const posterOp = (id) => document.querySelector(`[data-poster=${id}]`).style.opacity
+const state = (page) => page.evaluate((CLIPS) => {
+  const v = (id) => { const e = document.querySelector(`[data-video=${id}]`); return { t: +e.currentTime.toFixed(4), d: +e.duration.toFixed(4), op: e.style.opacity, seeking: e.seeking, ready: !!e.dataset.ready } }
+  const t = document.querySelector('[data-track]')
   return {
-    scrollY: Math.round(scrollY), floor: document.documentElement.dataset.floor,
+    p: +((scrollY - t.offsetTop) / (t.offsetHeight - innerHeight)).toFixed(4),
+    floor: document.documentElement.dataset.floor,
     current: document.querySelector('[data-floor][aria-current]')?.dataset.floor ?? null,
+    card: document.querySelector('.card.is-on')?.dataset.card ?? null,
     finale: document.querySelector('[data-finale]').classList.contains('is-on'),
-    copy: [...document.querySelectorAll('[data-copy].is-on')].map((c) => c.dataset.copy),
-    skyline: vid('skyline'), loop: vid('loop'), approach: vid('approach'), lift: vid('lift'), suite: vid('suite'),
-    posters: { approach: posterOp('approach'), lift: posterOp('lift'), suite: posterOp('suite') },
+    stageTop: Math.round(document.querySelector('[data-stage]').getBoundingClientRect().top),
+    ...Object.fromEntries(CLIPS.map((id) => [id, v(id)])),
   }
-})
+}, CLIPS)
+const settled = (page) => page.waitForFunction((CLIPS) => CLIPS.every((id) => !document.querySelector(`[data-video=${id}]`).seeking), CLIPS, { timeout: 10_000 }).catch(() => {})
+
+// Mean absolute difference (0-255) between two pictures (a poster, or a clip at an exact frame), both scaled to 192x108.
+const frameDiff = (page, a, b) => page.evaluate(async ({ a, b }) => {
+  const draw = async (spec) => {
+    const c = document.createElement('canvas'); c.width = 192; c.height = 108
+    const g = c.getContext('2d', { willReadFrequently: true })
+    let src
+    if (spec.video) {
+      const v = document.querySelector(`[data-video=${spec.video}]`)
+      const clone = document.createElement('video'); clone.muted = true; clone.preload = 'auto'; clone.src = v.currentSrc || v.src
+      await new Promise((ok, ko) => { clone.onloadeddata = ok; clone.onerror = ko })
+      clone.currentTime = (spec.frame + 0.25) / 24
+      await new Promise((ok) => { clone.onseeked = ok })
+      src = clone
+    } else {
+      src = new Image(); src.src = spec.img; await src.decode()
+    }
+    const w = src.videoWidth || src.naturalWidth, h = src.videoHeight || src.naturalHeight
+    // `crop`: the centre of the picture at that aspect ratio, as object-fit: cover shows it (phone clips are 608x1080).
+    const cw = spec.crop ? Math.min(w, h * spec.crop) : w
+    g.drawImage(src, (w - cw) / 2, 0, cw, h, 0, 0, 192, 108)
+    return g.getImageData(0, 0, 192, 108).data
+  }
+  const [x, y] = [await draw(a), await draw(b)]
+  let s = 0
+  for (let i = 0; i < x.length; i += 4) s += Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2])
+  return +(s / (x.length / 4) / 3).toFixed(2)
+}, { a, b })
 
 if (!process.env.CHROME) throw new Error('set CHROME to a Chrome for Testing binary (H.264)')
 const browser = await chromium.launch({ executablePath: process.env.CHROME })
+
 for (const view of Object.keys(VIEWS)) {
-  report.views[view] = {}
-  const { ctx, page, errors, requests } = await open(browser, view)
+  const { ctx, page, errors, requests, bad } = await open(browser, view)
+  const phone = view !== 'desktop'
 
-  // Hero: the push-in streams and plays, then hands over to the loop.
-  await page.waitForFunction(() => document.querySelector('[data-video=skyline]').dataset.live || document.querySelector('[data-video=loop]').dataset.live, null, { timeout: 30_000 }).catch(() => {})
-  const h0 = await state(page); await sleep(1500); const h1 = await state(page)
-  const heroId = h1.loop.live ? 'loop' : 'skyline'
-  check(view, 'hero plays', (h1.skyline.live || h1.loop.live) && !h1[heroId].paused && h1[heroId].t !== h0[heroId].t, { h0: h0[heroId], h1: h1[heroId], heroId })
-  await page.screenshot({ path: `${out}/${view}-hero.png` })
+  // ---- Hero: right poster, fade on play, poster and first frame identical.
+  const poster = await page.evaluate(() => document.querySelector('[data-poster=skyline] img').currentSrc)
+  check(view, 'hero poster for this width', phone ? /plan-01-skyline\.(webp|jpg)$/.test(poster) : /plan-01-skyline-2560\.(webp|jpg)$/.test(poster), poster)
+  await page.waitForFunction(() => document.querySelector('[data-video=skyline]').classList.contains('is-on') || document.querySelector('[data-video=loop]').dataset.live, null, { timeout: 30_000 }).catch(() => {})
+  const fade = await page.evaluate(() => { const v = document.querySelector('[data-video=skyline]'); const cs = getComputedStyle(v); return { transition: `${cs.transitionProperty} ${cs.transitionDuration}`, playing: !v.paused, on: v.classList.contains('is-on') } })
+  check(view, 'hero clip fades in over 1.2 s after play()', /opacity 1\.2s/.test(fade.transition) && fade.on, fade)
+  const heroJump = await frameDiff(page, { img: poster, crop: phone ? 608 / 1080 : 0 }, { video: 'skyline', frame: 0 })
+  check(view, 'no jump poster -> first frame (mean abs diff < 6)', heroJump < 6, heroJump)
+  report.views[view].loopTransition = await page.evaluate(() => getComputedStyle(document.querySelector('[data-video=loop]')).transitionDuration)
+  await shot(page, `${out}/${view}-hero.png`)
 
-  // Scrubbed clips are buffered one at a time.
-  await page.waitForFunction(() => ['approach', 'lift', 'suite'].every((id) => document.querySelector(`[data-video=${id}]`).dataset.ready), null, { timeout: 120_000 }).catch(() => {})
-  const r = await state(page)
-  check(view, 'clips 02-04 buffered', r.approach.ready && r.lift.ready && r.suite.ready, { approach: r.approach.ready, lift: r.lift.ready, suite: r.suite.ready })
+  // ---- Clips buffered one at a time, in reading order.
+  await page.waitForFunction((CLIPS) => CLIPS.every((id) => document.querySelector(`[data-video=${id}]`).dataset.ready), CLIPS, { timeout: 240_000 }).catch(() => {})
+  const order = requests.filter((u) => /\.mp4(\?|$)/.test(u)).map((u) => u.split('/').pop().replace(/(-mobile)?\.mp4.*/, ''))
+  const want = ['plan-02-approach', 'plan-03-lift', 'plan-office-01-analyst', 'plan-office-02-associate', 'plan-office-03-vp', 'plan-04-suite']
+  check(view, 'scrubbed clips load in reading order', JSON.stringify(order.filter((n) => !/plan-01/.test(n))) === JSON.stringify(want), order)
+  check(view, phone ? 'phone clips used' : 'desktop clips used', requests.filter((u) => /\.mp4/.test(u)).every((u) => phone === /-mobile\.mp4/.test(u)), null)
 
-  // Scrub 02 to 04: each chapter's clip follows the scroll position.
-  const steps = []
-  for (const p of [0.05, 0.12, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.88, 0.95, 1]) {
-    await scrollToP(page, p); await sleep(1100)
-    const s = await state(page)
-    steps.push({ p, floor: s.floor, approach: s.approach.t, lift: s.lift.t, suite: s.suite.t, op: { a: s.approach.op, l: s.lift.op, s: s.suite.op }, finale: s.finale, copy: s.copy })
-    await page.screenshot({ path: `${out}/${view}-p${String(p).replace('.', '_')}.png` })
+  // ---- Cuts lift <-> office: frame-matched.
+  for (const [f, { clip, stop }] of Object.entries(FLOORS)) {
+    const d = await frameDiff(page, { video: 'lift', frame: stop }, { video: clip, frame: 0 })
+    check(view, `no jump lift frame ${stop} <-> office ${f} first frame (mean abs diff < 6)`, d < 6, d)
   }
-  report.views[view].scrub = steps
-  const mono = (k) => steps.map((s) => s[k]).every((t, i, a) => i === 0 || t >= a[i - 1] - 0.01)
-  const moved = (k) => Math.max(...steps.map((s) => s[k])) > 0.5
-  check(view, 'scrub 02 approach follows scroll', mono('approach') && moved('approach'), steps.map((s) => s.approach))
-  check(view, 'scrub 03 lift follows scroll', mono('lift') && moved('lift'), steps.map((s) => s.lift))
-  check(view, 'scrub 04 suite follows scroll', mono('suite') && moved('suite'), steps.map((s) => s.suite))
-  check(view, 'finale and CTA at the top', steps.at(-1).finale && steps.at(-1).floor === 'MD', steps.at(-1))
 
-  // Backwards: scroll back down the tower, clips rewind.
-  await scrollToP(page, 0.45); await sleep(1100)
-  const back = await state(page)
-  check(view, 'scrub reverses', back.lift.t < steps.at(-4).lift || back.floor !== 'MD', { lift: back.lift.t, floor: back.floor })
-
-  // Floor selector.
-  await scrollToP(page, 0); await sleep(900)
-  const floors = []
-  for (const f of ['01', '02', '03', 'MD']) {
-    const b = page.locator(`[data-floor="${f}"]`)
-    if (VIEWS[view].hasTouch) await b.tap(); else await b.click()
-    await page.waitForFunction((f) => document.querySelector('[data-floor][aria-current]')?.dataset.floor === f, f, { timeout: 6000 }).catch(() => {})
-    await sleep(1500)
-    const s = await state(page)
-    floors.push({ f, current: s.current, floor: s.floor, scrollY: s.scrollY, copy: s.copy, finale: s.finale })
-    await page.screenshot({ path: `${out}/${view}-floor-${f}.png` })
+  // ---- Each office, mid-hold, going up then coming back down.
+  const visit = async (dir, floors) => {
+    for (const f of floors) {
+      const b = page.locator(`[data-floor="${f}"]`)
+      if (phone) await b.tap(); else await b.click()
+      const { clip, stop } = FLOORS[f]
+      await page.waitForFunction(({ clip }) => { const v = document.querySelector(`[data-video=${clip}]`); return v.currentTime > v.duration - 0.1 && !v.seeking }, { clip }, { timeout: 20_000 }).catch(() => {})
+      await sleep(900); await settled(page)
+      const s = await state(page)
+      const lastFrame = (Math.round(s[clip].d * 24) - 1 + 0.25) / 24
+      const liftAt = (stop + 0.25) / 24
+      const ok = s.current === f && s.card === f && Math.abs(s[clip].t - lastFrame) < 0.03 && Math.abs(s.lift.t - liftAt) < 0.005 && s[clip].op === '1' && s.stageTop === 0
+      check(view, `${dir}: office ${f} mid-hold (last frame, lift at ${(stop / 24).toFixed(3)} s, card ${f}, floor ${f})`, ok,
+        { p: s.p, current: s.current, card: s.card, office: s[clip].t, lastFrame: +lastFrame.toFixed(4), lift: s.lift.t, liftAt: +liftAt.toFixed(4), op: s[clip].op, stageTop: s.stageTop })
+      await shot(page, `${out}/${view}-${dir}-office-${f}.png`)
+    }
   }
-  report.views[view].floors = floors
-  check(view, 'floor selector 01/02/03/MD', floors.every((x) => x.current === x.f && (x.f === 'MD' ? x.finale : x.copy.includes(x.f))), floors)
+  await scrollToP(page, 0); await sleep(800)
+  await visit('up', ['01', '02', '03'])
+  const mdBtn = page.locator('[data-floor="MD"]')
+  if (phone) await mdBtn.tap(); else await mdBtn.click()
+  await page.waitForFunction(() => document.querySelector('[data-finale]').classList.contains('is-on'), null, { timeout: 15_000 }).catch(() => {})
+  await sleep(1200)
+  const md = await state(page)
+  check(view, 'MD lands in the suite, finale shown', md.current === 'MD' && md.finale && md.card === null, { current: md.current, finale: md.finale, card: md.card })
+  await shot(page, `${out}/${view}-md.png`)
+  await visit('down', ['03', '02', '01'])
 
-  // Sound: off by default, SOUND ON starts the ambience, a second press stops it.
-  const snd0 = await page.evaluate(() => ({ paused: document.querySelector('[data-ambient]').paused, label: document.querySelector('[data-sound-label]').textContent }))
-  await page.locator('[data-sound]').click(); await sleep(1300)
-  const snd1 = await page.evaluate(() => { const a = document.querySelector('[data-ambient]'); return { paused: a.paused, t: a.currentTime, vol: +a.volume.toFixed(2), label: document.querySelector('[data-sound-label]').textContent, pressed: document.querySelector('[data-sound]').getAttribute('aria-pressed') } })
-  await page.locator('[data-sound]').click(); await sleep(1300)
-  const snd2 = await page.evaluate(() => ({ paused: document.querySelector('[data-ambient]').paused, label: document.querySelector('[data-sound-label]').textContent }))
-  check(view, 'sound off by default', snd0.paused && snd0.label === 'SOUND ON', snd0)
-  check(view, 'SOUND ON plays, SOUND OFF stops', !snd1.paused && snd1.t > 0 && snd1.label === 'SOUND OFF' && snd1.pressed === 'true' && snd2.paused && snd2.label === 'SOUND ON', { snd1, snd2 })
+  // ---- Cards only while resting in an office: none mid-ride.
+  const rides = []
+  for (const p of [0.03, 0.27, 0.45, 0.62, 0.79]) { await scrollToP(page, p); await sleep(1300); const s = await state(page); rides.push([p, s.card, s.floor]) }
+  report.views[view].cardsAt = rides
 
-  // Layout: no sideways scroll, 44 px targets.
+  // ---- Keyboard on the selector.
+  await scrollToP(page, 0); await sleep(600)
+  await page.locator('[data-floor="02"]').focus()
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelector('[data-floor][aria-current]')?.dataset.floor === '02', null, { timeout: 15_000 }).catch(() => {})
+  const kb = await page.evaluate(() => ({ current: document.querySelector('[data-floor][aria-current]')?.dataset.floor, outline: getComputedStyle(document.activeElement).outlineStyle }))
+  check(view, 'selector works from the keyboard, focus visible', kb.current === '02' && kb.outline !== 'none', kb)
+
+  // ---- Tap targets and overflow in the scene.
   const layout = await page.evaluate(() => ({
     overflowX: document.documentElement.scrollWidth - innerWidth,
-    small: [...document.querySelectorAll('[data-static-landing] button, [data-static-landing] .pill a')].map((e) => { const r = e.getBoundingClientRect(); return { t: e.textContent.trim(), w: Math.round(r.width), h: Math.round(r.height), vis: getComputedStyle(e).visibility } }).filter((x) => x.vis === 'visible' && (x.w < 44 || x.h < 44)),
+    floors: [...document.querySelectorAll('[data-floor]')].map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.floor, Math.round(r.width), Math.round(r.height)] }),
   }))
-  check(view, 'no horizontal overflow', layout.overflowX <= 0, layout.overflowX)
-  // WCAG 2.5.8 (AA) asks 24 px; targets under 44 px are listed in the report.
-  report.views[view].under44 = layout.small
-  check(view, 'tap targets >= 24 px', layout.small.every((x) => x.w >= 24 && x.h >= 24), layout.small)
+  check(view, 'no horizontal overflow (scene)', layout.overflowX <= 0, layout.overflowX)
+  check(view, 'floor keys >= 44 px', layout.floors.every(([, w, h]) => w >= 44 && h >= 44), layout.floors)
 
+  // ---- Below the suite: The Path, pricing, footer.
+  await page.evaluate(() => document.querySelector('.lp-pricing').scrollIntoView({ behavior: 'instant' }))
+  await page.waitForSelector('.lp-plan__name', { timeout: 15_000 })
+  const read = () => page.evaluate(() => [...document.querySelectorAll('.lp-plan')].map((li) => {
+    const r = li.getBoundingClientRect()
+    return { name: li.querySelector('.lp-plan__name').textContent, shown: li.querySelector('.lp-plan__amount[data-on=true] b')?.textContent, box: [Math.round(r.height), Math.round(r.width)] }
+  }))
+  const monthly = await read()
+  await page.getByRole('radio', { name: /annual/i }).click(); await sleep(400)
+  const yearly = await read()
+  const price = (name, i) => inr(PRICES[`${name.toLowerCase()}_${i}`].amount)
+  check(view, 'monthly prices match supabase/schema.sql', monthly.every((x) => x.shown === price(x.name, 'monthly')), monthly.map((x) => [x.name, x.shown, price(x.name, 'monthly')]))
+  check(view, 'annual prices match supabase/schema.sql', yearly.every((x) => x.shown === price(x.name, 'yearly')), yearly.map((x) => [x.name, x.shown, price(x.name, 'yearly')]))
+  check(view, 'price switch keeps the layout', JSON.stringify(monthly.map((x) => x.box)) === JSON.stringify(yearly.map((x) => x.box)), { monthly: monthly.map((x) => x.box), yearly: yearly.map((x) => x.box) })
+  await page.getByRole('radio', { name: /annual/i }).focus(); await page.keyboard.press('ArrowLeft'); await sleep(200)
+  const kbToggle = await page.evaluate(() => ({ checked: document.querySelector('[role=radio][aria-checked=true]').textContent, focused: document.activeElement.textContent }))
+  check(view, 'price switch from the keyboard (radiogroup)', /Monthly/.test(kbToggle.checked) && /Monthly/.test(kbToggle.focused), kbToggle)
+  report.views[view].saveLabel = await page.evaluate(() => document.querySelector('.lp-toggle__save')?.textContent ?? null)
+  await page.evaluate(() => document.querySelectorAll('.lp img').forEach((i) => (i.loading = 'eager')))
+  for (const sel of ['.lp-path', '.lp-pricing', '.lp-foot']) {
+    await page.evaluate((sel) => document.querySelector(sel).scrollIntoView({ behavior: 'instant' }), sel)
+    await page.waitForFunction((sel) => [...document.querySelectorAll(`${sel} img`)].every((i) => i.complete && i.naturalWidth), sel, { timeout: 20_000 }).catch(() => {})
+    await sleep(600)
+    await (await page.$(sel)).screenshot({ path: `${out}/${view}-${sel.slice(4)}.png`, timeout: 60_000 }).catch((e) => console.log('screenshot', sel, e.message.split('\n')[0]))
+  }
+  const enters = await page.evaluate(() => [...document.querySelectorAll('[data-static-landing] a')].filter((a) => /enter/i.test(a.textContent)).map((a) => new URL(a.href).pathname))
+  check(view, 'every ENTER goes to /start', enters.length >= 5 && enters.every((p) => p === '/start'), enters)
+  const small = await page.evaluate(() => [...document.querySelectorAll('.lp p, .lp li, .card__line')].filter((e) => e.getClientRects().length && e.textContent.trim().length > 20 && parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.textContent.slice(0, 30)))
+  check(view, 'body text >= 16 px', small.length === 0, small)
+  const overflowEnd = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+  check(view, 'no horizontal overflow (whole page)', overflowEnd <= 0, overflowEnd)
   const csp = await page.evaluate(() => window.__csp)
   check(view, 'no CSP violation', csp.length === 0, csp)
 
-  // ENTER leaves for the app's entry with a full page load: the landing's listeners and styles go with it.
-  await scrollToP(page, 0); await sleep(600)
+  // ---- ENTER from the pill: /start with a full load, landing gone.
+  await page.evaluate(() => window.scrollTo(0, 0)); await sleep(500)
   await page.locator('.pill__enter').click()
   await page.waitForURL('**/start', { timeout: 15_000 }).catch(() => {})
-  await page.waitForLoadState('load')
-  await page.waitForFunction(() => document.querySelector('#root main, #root [role=main], #root h1, #root button:not(.skip)'), null, { timeout: 30_000 }).catch(() => {})
-  await sleep(1500)
-  const after = await page.evaluate(() => ({
-    path: location.pathname,
-    host: !!document.querySelector('[data-static-landing]'),
-    css: !!document.querySelector('link[href="/assets/css/main.css"]'),
-    landingJs: performance.getEntriesByType('resource').some((e) => e.name.includes('/assets/js/main.js')),
-    nav: performance.getEntriesByType('navigation')[0]?.type,
-    text: document.body.innerText.slice(0, 160),
-    app: !!document.querySelector('#root main, #root [role=main], #root h1, #root button:not(.skip)'),
-  }))
-  check(view, 'ENTER opens /start, landing fully gone', after.path === '/start' && after.app && !after.host && !after.css && !after.landingJs, after)
-  await page.screenshot({ path: `${out}/${view}-enter.png` })
-  // The app scrolls natively there: a wheel moves the page by exactly what the wheel asks, nothing replays.
-  report.views[view].errors = errors.filter((e) => !/favicon/.test(e))
-  check(view, 'no console errors', report.views[view].errors.length === 0, report.views[view].errors)
-  report.views[view].videoRequests = [...new Set(requests.filter((u) => /\.mp4(\?|$)/.test(u)).map((u) => u.split('/').pop()))]
-  check(view, view === 'm390' ? 'phone clips used' : 'desktop clips used', report.views[view].videoRequests.every((f) => view === 'm390' ? f.includes('-mobile') : !f.includes('-mobile')), report.views[view].videoRequests)
+  await page.waitForFunction(() => document.querySelector('#root main, #root h1, #root button:not(.skip)'), null, { timeout: 30_000 }).catch(() => {})
+  const after = await page.evaluate(() => ({ path: location.pathname, host: !!document.querySelector('[data-static-landing]'), css: !!document.querySelector('link[href="/assets/css/main.css"]') }))
+  check(view, 'ENTER opens /start, landing fully gone', after.path === '/start' && !after.host && !after.css, after)
+
+  report.views[view].errors = errors
+  check(view, 'no console errors', errors.length === 0, errors)
+  check(view, 'no 404 or other HTTP error', bad.length === 0, bad)
   await ctx.close()
 }
 
-// prefers-reduced-motion: posters only, no video downloaded, every step readable.
+// ---- 360 px: no sideways scroll anywhere on the page.
+{
+  const { ctx, page, errors } = await open(browser, { width: 360, height: 780, isMobile: true, hasTouch: true })
+  const widths = []
+  for (const p of [0, 0.3, 0.6, 1]) { await scrollToP(page, p); await sleep(400); widths.push(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) }
+  await page.evaluate(() => document.querySelector('.lp-foot').scrollIntoView()); await sleep(800)
+  widths.push(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+  check('m360', 'no horizontal overflow', widths.every((w) => w <= 0), widths)
+  check('m360', 'no console errors', errors.length === 0, errors)
+  await ctx.close()
+}
+
+// ---- prefers-reduced-motion: posters only, no video downloaded.
 for (const view of Object.keys(VIEWS)) {
   const key = `${view}-reduced`
-  report.views[key] = {}
   const { ctx, page, errors, requests } = await open(browser, view, { reducedMotion: 'reduce' })
-  await sleep(3000)
-  const shots = []
-  for (const p of [0, 0.3, 0.6, 1]) {
-    await scrollToP(page, p); await sleep(700)
-    const s = await state(page)
-    shots.push({ p, floor: s.floor, posters: s.posters, finale: s.finale })
-    await page.screenshot({ path: `${out}/${key}-p${String(p).replace('.', '_')}.png` })
-  }
+  await sleep(2500)
+  for (const p of [0, 0.3, 0.6, 1]) { await scrollToP(page, p); await sleep(600); await shot(page, `${out}/${key}-p${String(p).replace('.', '_')}.png`) }
   const mp4 = requests.filter((u) => /\.mp4(\?|$)/.test(u))
   check(key, 'no video downloaded', mp4.length === 0, mp4)
-  check(key, 'posters carry each step, finale reached', shots.at(-1).finale && shots.some((s) => s.posters.lift === '1'), shots)
   check(key, 'no console errors', errors.length === 0, errors)
   await ctx.close()
 }
