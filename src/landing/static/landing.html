@@ -32,10 +32,26 @@
     </div>
     <div class="scrim" aria-hidden="true"></div>
 
-    <ol class="floors-copy">
-      <li data-copy="01"><b>01</b><span><strong>Analyst</strong>Read the company before you price it.</span></li>
-      <li data-copy="02"><b>02</b><span><strong>Associate</strong>Build the model, then defend it.</span></li>
-      <li data-copy="03"><b>03</b><span><strong>Vice President</strong>Run the deal from first call to close.</span></li>
+    <!-- Card figures (data-facts) are filled from the app's data by src/landing/LandingFacts.jsx. -->
+    <ol class="cards">
+      <li class="card" data-card="01">
+        <p class="card__floor">Floor 01</p>
+        <h2 class="card__role">Analyst</h2>
+        <p class="card__line">Read the company before you price it.</p>
+        <dl class="card__facts" data-facts="01"></dl>
+      </li>
+      <li class="card" data-card="02">
+        <p class="card__floor">Floor 02</p>
+        <h2 class="card__role">Associate</h2>
+        <p class="card__line">Build the model, then defend it.</p>
+        <dl class="card__facts" data-facts="02"></dl>
+      </li>
+      <li class="card" data-card="03">
+        <p class="card__floor">Floor 03</p>
+        <h2 class="card__role">Vice President</h2>
+        <p class="card__line">Run the deal from first call to close.</p>
+        <dl class="card__facts" data-facts="03"></dl>
+      </li>
     </ol>
 
     <section class="finale" id="enter" data-finale aria-labelledby="finale-title">

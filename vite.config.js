@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { transform } from 'esbuild';
 
 // Vite 8 transforms app code with Oxc, so `esbuild.drop` alone misses the
@@ -61,6 +61,16 @@ function buildFingerprint() {
   return { name: 'vantaris-build', transformIndexHtml: (html) => html.replace('%VANTARIS_BUILD%', sha) };
 }
 
+// Deals per career level, counted at build time from the practice content seed (scripts/content.json,
+// the source of supabase/schema.sql): the landing shows the counts without shipping the problems.
+function dealsPerLevel() {
+  const content = JSON.parse(readFileSync('scripts/content.json', 'utf8'));
+  const level = Object.fromEntries(content.modules.map((m) => [m.id, m.tier]));
+  const out = {};
+  for (const p of content.problems) out[level[p.module]] = (out[level[p.module]] ?? 0) + 1;
+  return out;
+}
+
 // `vite build` → the real app (Supabase + Razorpay).
 // `vite build --mode demo` → a self-contained preview with a local backend.
 // The alias swaps the whole backend module, so the real build never contains
@@ -79,6 +89,7 @@ export default defineConfig(({ mode, command }) => {
     // missing file is answered by the SPA rewrite, not a 404.
     define: {
       __DEV_PAGES__: JSON.stringify(process.env.VERCEL_ENV !== 'production'),
+      __DEALS_PER_LEVEL__: JSON.stringify(dealsPerLevel()),
       __VALE_OVERRIDES__: JSON.stringify(readdirSync('public/models').filter((f) => /^override-[\w-]+\.glb$/.test(f))),
     },
     resolve: {

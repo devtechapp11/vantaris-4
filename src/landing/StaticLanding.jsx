@@ -1,7 +1,8 @@
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import MARKUP from './static/landing.html?raw';
 import { fieldBus } from '../fx/field/fieldBus';
 import './static/host.css';
+import LandingFacts from './LandingFacts';
 
 // The public home page (signed-out visitors on / and /welcome): the static,
 // video-scrubbed landing delivered in public/assets/ (see its INTEGRATION.md).
@@ -19,12 +20,15 @@ const CSS = '/assets/css/main.css';
 const JS = '/assets/js/main.js';
 
 export default function StaticLanding() {
+  // The parts that read the app's data are React, rendered into the static markup through portals.
+  const [host, setHost] = useState(null);
   useLayoutEffect(() => {
     const host = document.createElement('div');
     host.dataset.staticLanding = '';
     host.style.visibility = 'hidden'; // until the stylesheet is in: no unstyled flash
     host.innerHTML = MARKUP;
     document.body.prepend(host);
+    setHost(host);
 
     const link = document.createElement('link');
     link.rel = 'stylesheet';
@@ -55,11 +59,12 @@ export default function StaticLanding() {
         window.location.reload();
         return;
       }
+      setHost(null);
       host.remove();
       link.remove();
       fieldBus.visible = fieldWas;
     };
   }, []);
 
-  return null;
+  return host ? <LandingFacts host={host} /> : null;
 }
