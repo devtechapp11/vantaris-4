@@ -32,6 +32,8 @@ ol{list-style:none}
 .layer.is-on{opacity:1}
 .layer img,video.layer{object-fit:cover;object-position:var(--focus-x) var(--focus-y)}
 video.layer{will-change:opacity;transform:translateZ(0)}
+/* 2560 px poster to 1080p film: same framing to the pixel, so only sharpness changes */
+[data-video=skyline]{transition:opacity 1.2s linear}
 /* Later chapters always sit above earlier ones, poster and clip alike */
 [data-video=loop]{z-index:1}
 [data-poster=approach],[data-video=approach]{z-index:2}
