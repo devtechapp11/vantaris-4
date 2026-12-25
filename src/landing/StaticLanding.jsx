@@ -1,8 +1,11 @@
 import { useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import MARKUP from './static/landing.html?raw';
 import { fieldBus } from '../fx/field/fieldBus';
 import './static/host.css';
 import LandingFacts from './LandingFacts';
+import LandingPath from './LandingPath';
+import './static/sections.css';
 
 // The public home page (signed-out visitors on / and /welcome): the static,
 // video-scrubbed landing delivered in public/assets/ (see its INTEGRATION.md).
@@ -66,5 +69,12 @@ export default function StaticLanding() {
     };
   }, []);
 
-  return host ? <LandingFacts host={host} /> : null;
+  if (!host) return null;
+  const after = host.querySelector('[data-after]');
+  return (
+    <>
+      <LandingFacts host={host} />
+      {after && createPortal(<LandingPath />, after)}
+    </>
+  );
 }

@@ -1,0 +1,51 @@
+/* Sections under the MD suite (src/landing/Landing*.jsx). Plain document flow: no scroll effects.
+   Colours are the landing's own tokens (public/assets/css/main.css :root), loaded with this page. */
+[data-static-landing] .lp {
+  position: relative;
+  background: var(--obsidian);
+  color: var(--platinum);
+  font-family: "Jost", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.55;
+  padding: 0 var(--edge);
+}
+[data-static-landing] .lp > * { max-width: 1240px; margin-inline: auto; }
+[data-static-landing] .lp-head { padding: clamp(96px, 14vh, 160px) 0 clamp(48px, 8vh, 88px); border-top: 1px solid color-mix(in srgb, var(--platinum) 12%, transparent); }
+[data-static-landing] .lp-title { font-family: "Newsreader", Georgia, serif; font-weight: 350; font-size: clamp(44px, 6vw, 88px); line-height: 1; letter-spacing: -.025em; }
+[data-static-landing] .lp-sub { margin-top: 14px; font-size: 18px; letter-spacing: .02em; color: var(--aluminium); }
+
+/* ---------- The Path: editorial, one floor per row, alternating, never four equal cards ---------- */
+[data-static-landing] .lp-steps { display: grid; gap: clamp(72px, 12vh, 140px); padding-bottom: clamp(96px, 14vh, 160px); }
+[data-static-landing] .lp-step { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: clamp(16px, 2.4vw, 40px); align-items: end; }
+[data-static-landing] .lp-step__media { margin: 0; overflow: hidden; border-radius: 4px; background: var(--graphite); }
+[data-static-landing] .lp-step__media img { display: block; width: 100%; height: 100%; object-fit: cover; }
+[data-static-landing] .lp-step__mark { font-weight: 200; font-size: clamp(64px, 7vw, 112px); line-height: .8; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--aluminium); }
+[data-static-landing] .lp-step__role { margin-top: 18px; font-family: "Newsreader", Georgia, serif; font-weight: 350; font-size: clamp(30px, 3vw, 44px); line-height: 1.05; letter-spacing: -.02em; }
+[data-static-landing] .lp-step__line { margin-top: 10px; font-family: "Newsreader", Georgia, serif; font-size: 20px; line-height: 1.4; }
+[data-static-landing] .lp-step__body { margin-top: 22px; color: var(--aluminium); }
+[data-static-landing] .lp-step__chapters { list-style: none; margin-top: 6px; display: grid; gap: 4px; }
+[data-static-landing] .lp-step__chapters li { padding-left: 18px; position: relative; }
+[data-static-landing] .lp-step__chapters li::before { content: ""; position: absolute; left: 0; top: .78em; width: 8px; height: 1px; background: var(--aluminium); }
+[data-static-landing] .lp-step__next { margin-top: 20px; padding-top: 16px; border-top: 1px solid color-mix(in srgb, var(--platinum) 14%, transparent); max-width: 30em; }
+
+/* 01: large portrait left, text right */
+[data-static-landing] .lp-step--1 .lp-step__media { grid-column: 1 / span 6; aspect-ratio: 4 / 5; }
+[data-static-landing] .lp-step--1 .lp-step__text { grid-column: 8 / span 5; }
+/* 02: text left, smaller portrait right, set lower */
+[data-static-landing] .lp-step--2 .lp-step__text { grid-column: 1 / span 5; grid-row: 1; align-self: start; padding-top: clamp(24px, 6vh, 80px); }
+[data-static-landing] .lp-step--2 .lp-step__media { grid-column: 7 / span 5; grid-row: 1; aspect-ratio: 4 / 5; }
+/* 03: narrow portrait offset in, text beside it */
+[data-static-landing] .lp-step--3 .lp-step__media { grid-column: 2 / span 4; aspect-ratio: 4 / 5; }
+[data-static-landing] .lp-step--3 .lp-step__text { grid-column: 7 / span 5; }
+/* MD: the suite full width, text under it */
+[data-static-landing] .lp-step--4 .lp-step__media { grid-column: 1 / -1; aspect-ratio: 16 / 7; }
+[data-static-landing] .lp-step--4 .lp-step__text { grid-column: 1 / span 7; margin-top: 32px; }
+
+@media (max-width: 760px) {
+  [data-static-landing] .lp-step { grid-template-columns: 1fr; row-gap: 24px; }
+  [data-static-landing] .lp-step .lp-step__media,
+  [data-static-landing] .lp-step .lp-step__text { grid-column: 1; grid-row: auto; padding-top: 0; margin-top: 0; }
+  [data-static-landing] .lp-step--2 .lp-step__media { width: 84%; justify-self: end; }
+  [data-static-landing] .lp-step--3 .lp-step__media { width: 76%; }
+  [data-static-landing] .lp-step--4 .lp-step__media { aspect-ratio: 4 / 3; }
+}
